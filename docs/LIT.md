@@ -397,7 +397,8 @@ change:
 - A street of OSM is all pieces of one name that touch or lie within 300 m
   of each other (so the same name in two villages is two streets).
 - It *is in the data* when a street record of the same name (words
-  compared without accents, order and short words) lies within 400 m of
+  compared without accents, order and short words; Lithuania's names by
+  their own rule, `ntg1/lithuanian.py`) lies within 400 m of
   it. Such a record stays. It moves onto the street only when no road at
   all is left within 60 m of its old position. House numbers that OSM has
   for the street and the records lack go to the nearest record, written

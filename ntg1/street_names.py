@@ -25,14 +25,18 @@ from __future__ import annotations
 import unicodedata
 from struct import pack, pack_into, unpack_from
 
+from . import lithuanian
 from .core import demand
-from .latin import fold
+from .latin import current_style, fold
 
 
 def disc_text(name: str) -> str:
     """OSM name -> the disc's spelling: upper case, accents removed, inverted street type
-    ("Rue de l'Abbaye" -> "ABBAYE, RUE DE L")."""
+    ("Rue de l'Abbaye" -> "ABBAYE, RUE DE L"). Lithuania's is ``lithuanian.disc_text``
+    ("Vilniaus g." -> "VILNIAUS GATVE")."""
     from .lit_country import invert_name
+    if current_style() == "lt":
+        return lithuanian.disc_text(name)
     plain = fold(name)
     text = invert_name(plain).replace("'", " ").replace("-", " ")
     # only what V19's street names use (A-Z, digits, space and . , / ( ) &): an OSM name

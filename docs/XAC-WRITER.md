@@ -576,7 +576,9 @@ offset; the first name of a block reuses nothing). The search trees of
 `ZE-NAMEN-MMI` lead a typed prefix to a 16-name block, and the firmware
 scans forward from there, so a name that search should find has to be
 **sorted in**, and every name ID behind it changes. New names get the disc
-spelling (upper case, no accents, street type after a comma), the tile's
+spelling (upper case, no accents, street type after a comma; in Lithuania
+the type written out behind the name: `VILNIAUS GATVE`,
+`KRANTO 3-IOJI GATVE`, `ntg1/lithuanian.py`), the tile's
 own 250 tokens, and the catalog row, trailer and search parent of the
 nearest old street. Then all names are sorted and every holder of a name
 ID is renumbered:

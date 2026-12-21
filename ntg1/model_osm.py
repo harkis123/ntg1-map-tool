@@ -21,7 +21,8 @@ from typing import Optional
 from .link_attributes import speed_category_for_kmh
 from .model import PEDESTRIAN, HouseRange, Link, Place, Poi, RoadModel, native
 from .osm_pbf import OsmData, read_osm
-from .latin import fold
+from .latin import current_style, fold
+from .lithuanian import street_key
 
 # OSM highway -> NAVTEQ functional class, calibrated on 86,703 matched links of Luxembourg and
 # Monaco (motorway: 60 % FC1, trunk 80 % FC2, primary 52 % FC3, secondary 87 % FC4, tertiary 75 %
@@ -79,6 +80,10 @@ def poi_category(tags: dict) -> Optional[str]:
 
 
 def normalize_name(s: str) -> str:
+    """The key a street name is compared by: its words of three or more characters, without
+    accents and in order. For a country with rules of its own (``latin.style_for``) those."""
+    if current_style() == "lt":
+        return street_key(s)
     s = fold(s).upper()
     return " ".join(sorted(w for w in re.findall(r"[A-Z0-9]+", s) if len(w) > 2))
 
