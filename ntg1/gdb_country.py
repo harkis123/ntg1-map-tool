@@ -18,8 +18,8 @@ Rules measured on the original (docs/GDB-LIT.md, "A country's roads"):
   which looks the same at those scales and cannot leave a gap.);
 * a label is the street name, then ``~`` and a road number as ``<shield>§<number>``
   (``ROUTE D'ARLON~W§N6``, ``V§A13``); the shield letter depends on the kind of road
-  number and is learnt from the original tiles of the area; from layer 2 up only road
-  numbers are written.
+  number (``number_kind``) and is learnt from the original tiles of the area; from layer
+  2 up only road numbers are written.
 """
 from __future__ import annotations
 
@@ -89,14 +89,23 @@ def display_text(name: str) -> str:
     return " ".join("".join(out).replace("~", " ").replace("§", " ").split())
 
 
+def number_kind(number: str) -> str:
+    """What the original chooses the shield of a road number by: the letters it starts with
+    ("A" of A13), or without letters one "#" for each digit ("###" of 141, "##" of 49A):
+    Estonia's roads of one, two and three digits have a shield each; Lithuania and Czechia
+    have one for three digits and never write a number of four. "" for anything else."""
+    m = re.match(r"([A-Z]+)[0-9]|([0-9]+)[A-Z]?$", number)
+    return "" if m is None else m.group(1) or "#" * len(m.group(2))
+
+
 def road_numbers(tags: Optional[dict], shields: dict) -> list:
     """The road numbers of a way that the area's maps show: [(shield letter, number)]."""
     out = []
     for part in ((tags or {}).get("ref") or "").split(";"):
         number = part.replace(" ", "").upper()
-        m = re.match(r"[A-Z]+", number)
-        if m and m.group(0) in shields and number[m.end():m.end() + 1].isdigit() and (shields[m.group(0)], number) not in out:
-            out.append((shields[m.group(0)], number))
+        letter = shields.get(number) or shields.get(number_kind(number))
+        if letter and (letter, number) not in out:
+            out.append((letter, number))
     return out
 
 
@@ -118,15 +127,18 @@ def _cluster_jobs(L, clusters: list, tiles_a_job: int) -> tuple:
 
 
 def shield_letters(gdb, box, area: "Area", layer: int = 0, workers: int = 1) -> dict:
-    """{kind of road number ("A", "N", ...): shield letter} as the original writes them on
-    the roads inside the area (the most frequent letter of each kind; the letters differ
-    from country to country). ``workers`` > 1: the clusters' tiles are read in that many
-    forked processes (Germany's 10,291 tiles: five minutes in one loop, Dec 17)."""
+    """{kind of road number (``number_kind``: "A", "N", "###", ...): shield letter} as the
+    original writes them on the roads inside the area (the most frequent letter of each
+    kind; the letters differ from country to country), and {number: letter} for the
+    numbers it gives another one (Estonia's 10 and 92 are main roads, its other numbers of
+    two digits are not). ``workers`` > 1: the clusters' tiles are read in that many forked
+    processes (Germany's 10,291 tiles: five minutes in one loop, Dec 17)."""
     L = gdb.layer(layer)
     clusters = list(gdb.clusters_in(L, *box))
 
     def some(span) -> dict:
-        seen = defaultdict(Counter)
+        """{(number, letter): lines} of the clusters ``span``."""
+        seen = Counter()
         for ci in clusters[span[0]:span[1]]:
             entries, dictionary = gdb.cluster(L, ci)
             for e in entries:
@@ -145,22 +157,26 @@ def shield_letters(gdb, box, area: "Area", layer: int = 0, workers: int = 1) -> 
                                                   for x, y, _ in el.points):
                         continue
                     for part in text.split("~"):
-                        m = re.fullmatch(r"(.)§([A-Z]+)\d.*", part)
-                        if m:
-                            seen[m.group(2)][m.group(1)] += 1
-        return {kind: dict(c) for kind, c in seen.items()}
+                        if part[1:2] == "§" and number_kind(part[2:]):
+                            seen[part[2:], part[0]] += 1
+        return dict(seen)
     spans, weight = _cluster_jobs(L, clusters, TILES_A_JOB)
     if workers > 1 and len(spans) > 1:
         from .memory import run_forked
         parts = run_forked(some, spans, workers, size=lambda span: sum(weight[span[0]:span[1]]) << 14)
     else:
         parts = [some((0, len(clusters)))]
-    seen = defaultdict(Counter)
+    numbers, kinds = defaultdict(Counter), defaultdict(Counter)
     for part in parts:                      # in the clusters' order: a letter counted first stays first
-        for kind, letters in part.items():
-            for letter, n in letters.items():
-                seen[kind][letter] += n
-    return {kind: c.most_common(1)[0][0] for kind, c in seen.items()}
+        for (number, letter), n in part.items():
+            numbers[number][letter] += n
+            kinds[number_kind(number)][letter] += n
+    out = {kind: c.most_common(1)[0][0] for kind, c in kinds.items()}
+    for number, c in numbers.items():
+        letter = c.most_common(1)[0][0]
+        if letter != out[number_kind(number)]:
+            out[number] = letter
+    return out
 
 
 class Area:

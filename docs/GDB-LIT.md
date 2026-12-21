@@ -544,8 +544,8 @@ A label is the street name, then `~` and each road number as
 shield letter depends on the kind of number and on the country: Luxembourg
 writes `V` for `A`, `W` for `N`, a space for `B` and `U` for `E` roads, and
 shows no `CR` numbers; the generator learns the letters from the original
-roads inside the area. From layer 1 up the original also draws a motorway's
-two carriageways as one line.
+roads inside the area ("Road numbers" below). From layer 1 up the original
+also draws a motorway's two carriageways as one line.
 
 `gdb_for_tiles(gdb, report, osm)` draws the area of rebuilt road tiles from
 the roads they were built with (`osm_xac.build_group` reports them: ends,
@@ -603,6 +603,37 @@ lacks come in as restricted (class 6, [ATTRIBUTES.md](ATTRIBUTES.md)).
 Lines on layer 0: 22,458 → 33,946; with a street name 13,854 → 17,262;
 with a road number 1,481 → 2,519 (OSM carries the number along the whole
 road).
+
+**Road numbers (Dec 22).** Read from the labels of all road lines of V19 (layer
+0: 1,041,314 with a number, layer 1: 799,235, layers 2 to 6: 108,567):
+- **Numbers without letters** are 12 % of all: the national roads of
+  Bulgaria, Czechia, Denmark, Estonia, Finland, Greece, Hungary, Lithuania,
+  Norway, Poland, Slovakia, Sweden and Switzerland have them (motorways and
+  E roads apart). In Czechia 95 % of the numbers on layer 0 are such: `ü§3`,
+  `ü§35`, `ü§603`.
+- **The number of digits can tell the shield.** Estonia writes `µ§4`, `¶§59`
+  and `·§103` for its main, basic and other roads. Lithuania, Latvia and
+  Czechia have one letter for all.
+- **Single numbers can differ from their kind.** Estonia's 10 and 92 are main
+  roads (`µ`), Finland's roads 1 to 30 have another shield than 40 to 98, and
+  both of Norway's shields (`v`, `w`) stand on numbers of two and three
+  digits. One letter for all numbers without letters would be wrong on 32 % of
+  such labels in Finland, 21 % in Estonia and 19 % in Norway; the most
+  frequent letter for each number of digits (`gdb_country.number_kind`), with
+  the numbers that have another one listed on their own, on none in Finland
+  and Estonia and 4 % in Norway.
+- **No number of four or more digits is on the map, on any layer.** The
+  routing tiles have them (`ZF-NAMEN`, the list words of the links): 1,525
+  Lithuanian ones on 11,900 km of roads, and Czechia's roads of the third
+  class. A kind the original never writes in the area is left out, as
+  Luxembourg's `CR` numbers are.
+
+| Country | Shield letters on V19 |
+|---|---|
+| Lithuania | `¸` E, `¹` A, `º` three digits |
+| Latvia | `Æ` E, `Ç` A, `È` P |
+| Estonia | `´` E, `µ` one digit, 10 and 92, `¶` two digits, `·` three |
+| Czechia, Slovakia | `ä` E, `ö` D, `ü` one to three digits |
 
 **A tile's limits.** Over all 103,540 tiles of the file the largest has
 32,117 bytes and the fullest 1,418 elements, so the compiler divides a tile
