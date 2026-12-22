@@ -258,6 +258,24 @@ class EntryRuleTests(unittest.TestCase):
         self.assertEqual(self._plain(lu.Roads().streets([])), [])
         self.assertFalse(lu.Roads().grid().near((0, 0), 60.0))
 
+    def test_the_crossings_of_each_record_of_a_street(self):
+        """One street through two villages, a name record for each in the tile (0 and 5), another tile beyond."""
+        main, side = {"name": "Ilgoji gatvė"}, {"name": "Šoninė gatvė"}
+        first = [((0, 0), (500, 0), 0, (), main), ((500, 0), (1000, 0), 0, (), main), ((1000, 0), (1500, 0), 0, (), main),
+                 ((0, 0), (0, 300), 0, (), side), ((1500, 0), (1500, 300), 0, (), {"name": "Galinė gatvė"})]
+        roads = lu.Roads()
+        roads.extend(first, [0, 0, 5, 7, 8])
+        roads.extend([((1500, 0), (2000, 0), 0, (), main), ((2000, 0), (2000, 50), 0, (), {"name": "Tolimoji gatvė"})], [0, -1])
+        keys = {st["name"]: st["key"] for st in roads.streets([])}
+        street = next(st for st in roads.streets([]) if st["name"] == "Ilgoji gatvė")
+        self.assertEqual(street["records"], [0, 0, 5, 1 << 17])
+        self.assertEqual({i: set(names) for i, names in street["crosses"].items()}, {
+            0: {keys["Šoninė gatvė"]}, 5: {keys["Galinė gatvė"]}, 1 << 17: {keys["Galinė gatvė"], keys["Tolimoji gatvė"]}})
+        self.assertEqual(street["crossing"], set().union(*street["crosses"].values()))
+        self.assertNotIn("records", next(st for st in roads.streets([]) if st["name"] == "Tolimoji gatvė"))     # no record known
+        with self.assertRaises(ValueError):
+            lu.Roads().extend(first, [0, 0])
+
     def test_pairs_in_order(self):
         from array import array
         import random

@@ -1578,12 +1578,15 @@ class Roads:
         self.ax, self.ay, self.bx, self.by = array("i"), array("i"), array("i"), array("i")
         self.name = array("i")          # each road's name: its place in ``names``, -1 without one
         self.names, self._index = [], {}
+        self.record, self._tiles = array("i"), 0        # each road's street record in its tile, numbered over all tiles; -1: not known
         self._grid = self._keyed = None
         self.done = (0, 0)              # ``streets``: (named pieces done, named pieces in all)
         self.extend(roads)
 
-    def extend(self, roads) -> None:
-        """More built roads: (a, b, word, pair, tags) each."""
+    def extend(self, roads, records=None) -> None:
+        """More built roads: (a, b, word, pair, tags) each. ``records``: the record that each of
+        them has for its name in the tile's name table, -1 without one (``osm_xac.build``'s
+        ``report["records"]``)."""
         ax, ay, bx, by, name, names, index = self.ax, self.ay, self.bx, self.by, self.name, self.names, self._index
         for a, b, word, pair, tags in roads:
             raw = tags.get("name") if tags else None
@@ -1599,6 +1602,12 @@ class Roads:
             bx.append(b[0])
             by.append(b[1])
             name.append(i)
+        if records is not None:
+            if len(self.record) + len(records) != len(name):
+                raise ValueError("%d roads with %d records" % (len(name) - len(self.record), len(records)))
+            self.record.extend((self._tiles << 17) + i if i >= 0 else -1 for i in records)
+            self._tiles += 1
+        self.record.extend(array("i", [-1]) * (len(name) - len(self.record)))
         self._grid = self._keyed = None
 
     def __len__(self) -> int:
@@ -1651,7 +1660,9 @@ class Roads:
 
     def streets(self, addresses):
         """The streets of the roads and ``addresses`` as ``osm_streets`` gives them, in
-        its order, one name's streets at a time (an iterator)."""
+        its order, one name's streets at a time (an iterator). Where the roads' records are
+        known, with "records" (of each segment) and "crosses" {record: the keys that cross
+        its segments}."""
         from .model_osm import normalize_name
         keys, ids, start, grouped, ends, end_keys = self._by_key()
         ax, ay, bx, by, name, names = self.ax, self.ay, self.bx, self.by, self.name, self.names
@@ -1676,7 +1687,7 @@ class Roads:
         cell, total = 400, len(ends)
         for k, key in enumerate(keys):
             self.done = (start[k], start[-1])       # not the names: the first few are most of a country
-            segs = [((ax[i], ay[i]), (bx[i], by[i]), names[name[i]]) for i in grouped[start[k]:start[k + 1]]]
+            segs = [((ax[i], ay[i]), (bx[i], by[i]), names[name[i]], self.record[i]) for i in grouped[start[k]:start[k + 1]]]
             parent = {}
 
             def find(x):
@@ -1685,7 +1696,7 @@ class Roads:
                     x = parent[x]
                 return x
             grid = defaultdict(list)
-            for a, b, _ in segs:
+            for a, b, *_ in segs:
                 parent[find(a)] = find(b)
                 for p in (a, b):
                     grid[(p[0] // cell, p[1] // cell)].append(p)
@@ -1696,22 +1707,26 @@ class Roads:
                             if find(q) != find(pts[0]) and any(distance_m(p, q) <= JOIN_M for p in pts):
                                 parent[find(q)] = find(pts[0])
             groups = defaultdict(list)
-            for a, b, text in segs:
-                groups[find(a)].append((a, b, text))
+            for segment in segs:
+                groups[find(segment[0])].append(segment)
             out, where = [], defaultdict(list)
             for members in groups.values():
-                nodes = {p for a, b, _ in members for p in (a, b)}
-                texts = Counter(text for _, _, text in members)
-                crossing = set()
+                nodes = {p for a, b, *_ in members for p in (a, b)}
+                texts = Counter(text for _, _, text, _ in members)
+                crossed = {}                    # node -> the other names there
                 for n in nodes:
                     v = n[0] * _X + n[1] + _Y
-                    at = bisect.bisect_left(ends, v)
+                    at, crossed[n] = bisect.bisect_left(ends, v), set()
                     while at < total and ends[at] == v:
-                        crossing.add(keys[end_keys[at]])
+                        crossed[n].add(keys[end_keys[at]])
                         at += 1
-                crossing.discard(key)
+                    crossed[n].discard(key)
                 street = {"name": texts.most_common(1)[0][0], "key": key, "points": sorted(nodes), "nodes": nodes,
-                          "segments": [(a, b) for a, b, _ in members], "numbers": (), "crossing": crossing}
+                          "segments": [(a, b) for a, b, *_ in members], "numbers": (), "crossing": set().union(*crossed.values())}
+                if any(i >= 0 for *_, i in members):
+                    street["records"], street["crosses"] = [i for *_, i in members], defaultdict(set)
+                    for a, b, _, i in members:
+                        street["crosses"][i] |= crossed[a] | crossed[b]
                 for p in nodes:
                     where[(p[0] // cell, p[1] // cell)].append((p, len(out)))
                 out.append(street)
@@ -2206,7 +2221,7 @@ def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points,
     roads = Roads()                     # a tile's list after another (``gdb_country.built_roads``)
     for v in report.values():
         if isinstance(v, dict) and "roads" in v:
-            roads.extend(v["roads"])
+            roads.extend(v["roads"], v.get("records"))
 
     passes = []
     # Where the settlements are known, ``lit_places.enter`` enters the streets and the numbers, by

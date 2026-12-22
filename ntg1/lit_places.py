@@ -794,6 +794,41 @@ def short_ranges(houses: dict, old: list) -> list:
     return [tuple(x) for x in out + had]
 
 
+class _Parts:
+    """A street (``lit_update.Roads.streets``) by the records it has in the routing tiles, one for
+    each place it runs through. The unit takes the record nearest to where the street is
+    entered and looks for a crossing on the links of that one alone: 98 % of the 43,607
+    crossings in V19's Lithuania are there, and of 120 on a build it found every one
+    that was and none that was not."""
+
+    def __init__(self, street: dict):
+        self.every, self.crosses, self.segments = street["crossing"], street.get("crosses"), defaultdict(list)
+        for segment, record in zip(street["segments"], street.get("records", ())):
+            self.segments[record].append(segment)
+
+    def at(self, point) -> int:
+        """The record nearest to a point."""
+        from .lit_update import _nearest_on
+        if len(self.segments) == 1:
+            return next(iter(self.segments))
+        return min((_nearest_on(some, point)[0], i) for i, some in self.segments.items())[1]
+
+    def crossing(self, point) -> set:
+        """The names that cross the street where a record of it at ``point`` can have them."""
+        return self.crosses[self.at(point)] if self.crosses else self.every
+
+    def home(self, point, houses: list) -> Optional[tuple]:
+        """Where a record at ``point`` is to stand for ``houses`` [(point, number)]: None, there,
+        or, where the part beside it has none of them, on the part that has the most."""
+        from .lit_update import _nearest_on
+        if len(self.segments) < 2 or not houses:
+            return None
+        beside = Counter(self.at(house) for house, _ in houses[::len(houses) // 200 + 1])
+        if beside[self.at(point)]:
+            return None
+        return _nearest_on(self.segments[min(beside, key=lambda i: (-beside[i], i))], point)[1]
+
+
 class _Town:
     """A place of the disc: ``name`` of the town list that its record names (field 102),
     ``texts`` all its names there, ``commune`` the commune's ``_Town`` (its own for a
@@ -1199,7 +1234,8 @@ class Stage:
         self.fresh = []                         # [(name, new record, position, names that cross it)]
         self.houses, self.old_records = _Houses(homes, self.atlas.settlements), {}
         self.stands = {}                        # id(record) -> (it, {number: its house}, the ranges it had)
-        nearest = {}                            # id(record) -> (metres to the roads of its street, the point there, its name, it)
+        nearest = {}                            # id(record) -> (metres to its street, where it is to stand if elsewhere, its name, it, the names there)
+        self.crossed = {}                       # id(record) -> the names that cross its street where it stands (``_Parts``)
         self.abroad = set()                     # ids of the disc's records on a street where no place of theirs has houses
         home = self._homes(homes)
         self.lived = set(home) | {i for i, st in enumerate(self.atlas.settlements) if st.numbers}
@@ -1218,16 +1254,20 @@ class Stage:
                 parts[self._settlement_at(st["segments"])] = []
                 count["streets_without_houses"] += 1
             theirs = [(t, parts[i]) for i in sorted(parts) for t in [self.place_of.get(i)] if self._usable(t)]
-            on = lambda p: _nearest_on(st["segments"], p)[1]
+            on, pieces = lambda p: _nearest_on(st["segments"], p)[1], _Parts(st)
             for t, houses, near in self._shared_out(self._street_key(text), st, theirs):
-                self._enter_street(t, text, on, houses or [(p, 0) for p in st["points"]], near, st["crossing"])
+                self._enter_street(t, text, on, houses or [(p, 0) for p in st["points"]], near, pieces.crossing)
                 count["streets_of_settlements"] += 1
                 for name, r, pos in near:
                     off, spot = _nearest_on(st["segments"], pos)
                     if id(r) not in nearest or off < nearest[id(r)][0]:
-                        nearest[id(r)] = off, spot, name, r
-        for off, spot, name, r in nearest.values():
-            if off > STREET_M:
+                        there = pieces.home(pos, houses)
+                        count["records_beside_houses_of_others"] += there is not None
+                        spot = there or (spot if off > STREET_M else None)
+                        nearest[id(r)] = off, spot, name, r, pieces.crossing(spot or pos)
+        for _, spot, name, r, names in nearest.values():
+            self.crossed[id(r)] = names
+            if spot is not None:
                 self._put(name, r, spot)
         # houses far from any road of their street's name: the settlement's own street of the
         # name near them takes them, else they are a street on the road nearest to them
@@ -1365,7 +1405,8 @@ class Stage:
         records that stand for it, [(name, record, position)]. Without one there is a new
         record in the middle of the houses, where ``on(point)`` puts it on the road, and one
         more for houses farther than ``PLACE_M`` from all (a street of the original has several
-        records too). ``crossing``: the names that cross it, as ``normalize_name`` has them."""
+        records too). ``crossing``: the names that cross it, as ``normalize_name`` has them, or
+        what gives them for the point where the record stands (``_Parts.crossing``)."""
         from .lit_update import _numbers
         for name, r, pos in near:
             self._take(t, name, r, pos)
@@ -1444,10 +1485,11 @@ class Stage:
         """(name, record, position) of a new record of place ``t``'s street, without numbers yet."""
         c, r = t.commune, self.book.make(STREET, [(34, 0, spot), (85, 0, 0)])
         self.new_streets[id(c)][text].append(r)
-        if crossing:
-            self.crosses[id(c)].append((r, text, spot, tuple(sorted(crossing))))
+        names = self.crossed[id(r)] = crossing(spot) if callable(crossing) else crossing
+        if names:
+            self.crosses[id(c)].append((r, text, spot, tuple(sorted(names))))
         self.known[self._street_key(text)].append((c, text, r, spot))
-        self.fresh.append((text, r, spot, crossing))
+        self.fresh.append((text, r, spot, names))
         self.count["streets_added"] += 1
         self._take((self._part_at(c, spot) if t is c and text != t.name else None) or t, text, r, spot)
         return text, r, spot
@@ -1806,7 +1848,8 @@ class Stage:
 
     def _crossings(self, c: _Town, records_of: dict, new: dict, items: dict, order: dict) -> None:
         """The crossing streets of a commune's new records, both ways: names of its list that
-        have a record near, each in the list's order (``order``)."""
+        have a record near, each in the list's order (``order``). The other way it is the
+        nearest record that stands on the part of its street with the crossing (``crossed``)."""
         from .model_osm import normalize_name
         if not self.crosses.get(id(c)):
             return
@@ -1826,12 +1869,16 @@ class Stage:
                 self.book.size[id(r)] += 3
             self.count["crossings_added"] += 1
         for r, text, spot, names in self.crosses[id(c)]:
+            own = normalize_name(text)
             for name in names:
-                near = min(((distance_m(pos, spot), other, x) for other, x, pos in by_key.get(name, ()) if x is not r),
-                           key=lambda n: n[0], default=None)
-                if near and near[0] <= CROSS_M and near[1] != text:
-                    put(r, items[near[1]])
-                    put(near[2], items[text])
+                near = sorted(((distance_m(pos, spot), other, x) for other, x, pos in by_key.get(name, ()) if x is not r),
+                              key=lambda n: n[0])
+                if near and near[0][0] <= CROSS_M and near[0][1] != text:
+                    put(r, items[near[0][1]])
+                    there = next((x for d, other, x in near if d <= CROSS_M and other == near[0][1]
+                                  and own in self.crossed.get(id(x), (own,))), None)
+                    if there is not None:
+                        put(there, items[text])
 
     def _member(self, name: str) -> _To:
         """The name of a place in the town list, as the sets of the streets' names have it."""

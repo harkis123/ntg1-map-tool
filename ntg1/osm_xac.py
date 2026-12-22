@@ -22,6 +22,7 @@ from __future__ import annotations
 import collections
 import math
 import os
+from array import array
 from dataclasses import dataclass, field
 from struct import pack, pack_into, unpack_from
 from typing import Optional
@@ -1129,8 +1130,9 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     # the roads as built, for the map and the destination entry of the same area
     # (``gdb_country``, ``lit_country``): ends, attribute word, pair words, OSM tags
     lines = {lid for lid, i in nt.link_info.items() if (i["tags"] or {}).get("highway") == OLD_FERRY}
+    in_order = [lid for lid in nt.tile.links if lid not in lines]
     report["roads"] = [(nt.tile.nodes[l.a], nt.tile.nodes[l.b], l.word, tuple(l.pair), nt.link_info[lid]["tags"])
-                       for lid, l in nt.tile.links.items() if lid not in lines]
+                       for lid in in_order for l in (nt.tile.links[lid],)]
     # ... and the ferry lines kept from the disc, for the map alone
     report["ferries"] = [(nt.tile.nodes[l.a], nt.tile.nodes[l.b], l.word, tuple(l.pair), {
         "highway": OLD_FERRY, "name": nt.link_info[lid]["tags"]["line"]}) for lid, l in nt.tile.links.items() if lid in lines]
@@ -1376,6 +1378,14 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             bi, off = link_ref(lid)
             by_block[bi][perm[nid]].append(off)
     report["named_links"] = sum(1 for v in link_names.values() if v)
+
+    def record_of(lid):                 # the record that a road has for its name in OSM, -1 without one
+        name = (nt.link_info[lid]["tags"] or {}).get("name")
+        return next((n for n in link_names[lid] if (n >= first_new or streets.is_street(n))
+                     and streets.word(text_of(n)) == streets.word(name)), -1) if name and named_tile else -1
+    # of each of ``report["roads"]``, for destination entry (``lit_places``): the unit looks for a
+    # crossing on the links of one record, the nearest to where the street is entered
+    report["records"] = array("i", map(record_of, in_order))
     report["new_names"] = len(additions)
     # each name's trailer: the blocks that hold its links, as on the original (the
     # firmware's street iterator searches only these blocks; docs/SNAPPING.md)
@@ -2082,7 +2092,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 14          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run, 13: motorways and carriageways as OSM has them, no pair words from a few links of a kind, 14: no open road takes the word of a closed link
-LAYOUT_VERSION = 25         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter, 22: a part of a record leaves it when another has its house numbers, 23: and does not come back with the disc's numbers, 24: ranges of house numbers as they run along the link, 25: no more groups on a link than the disc has
+LAYOUT_VERSION = 26         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter, 22: a part of a record leaves it when another has its house numbers, 23: and does not come back with the disc's numbers, 24: ranges of house numbers as they run along the link, 25: no more groups on a link than the disc has, 26: the record of each road, for destination entry
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

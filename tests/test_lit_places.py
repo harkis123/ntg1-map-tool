@@ -60,6 +60,28 @@ class LayoutTests(unittest.TestCase):
                         self.assertEqual(len({a for a, z in pages if a <= of[-1] and of[0] < z}), 1)
 
 
+class PartTests(unittest.TestCase):
+    """A street 3 km long with a record in the tile for each of two places."""
+    STREET = {"crossing": {"a", "b"}, "segments": [((0, 0), (0, 1000)), ((0, 1000), (0, 2000)), ((0, 2000), (0, 3000))],
+              "records": [4, 4, 9], "crosses": {4: {"a"}, 9: {"b"}}}
+
+    def test_what_stands_at_a_point(self):
+        parts = lp._Parts(self.STREET)
+        self.assertEqual([parts.crossing((50, y)) for y in (-300, 1900, 2100, 9000)], [{"a"}, {"a"}, {"b"}, {"b"}])
+        whole = lp._Parts({k: self.STREET[k] for k in ("crossing", "segments")})        # its records are not known
+        self.assertEqual((whole.crossing((50, 0)), whole.home((50, 0), [((0, 2900), 1)])), ({"a", "b"}, None))
+
+    def test_a_record_stands_where_its_houses_are(self):
+        parts = lp._Parts(self.STREET)
+        there = [((30, y), n) for n, y in enumerate((2300, 2500, 2900), 1)]
+        self.assertEqual(parts.home((10, 1500), there), (0, 2000))              # beside houses of the other place: to its own part
+        self.assertIsNone(parts.home((10, 2600), there))
+        self.assertIsNone(parts.home((10, 1500), there + [((30, 200), 4)]))     # one of its houses is on this part
+        self.assertIsNone(parts.home((10, 1500), []))
+        one = lp._Parts(dict(self.STREET, records=[4, 4, 4], crosses={4: {"a", "b"}}))
+        self.assertIsNone(one.home((10, 1500), there))
+
+
 class RangeTests(unittest.TestCase):
     """The ranges of a street record's house numbers (a unit of y is a metre here)."""
 
@@ -445,6 +467,7 @@ class StreetTests(unittest.TestCase):
             road("Gara iela", (x, y + 4000), (x + 1500, y + 4000), (x + 3000, y + 4000)),
             road("Gara iela", (x, y + 4000), *[(x, y + k) for k in range(4250, 8001, 250)]),
             road("Skersu iela", (x, y + 4000), (x - 400, y + 3800)),
+            road("Gala iela", (x + 3000, y + 4000), (x + 3000, y + 3700)),              # crosses it in the second village
             across("Divu iela", x + 900, y - 900, 100), across("Divu iela", x + 900, y + 1500, 100),
             across("Tuksa iela", x + 2000, y + 5200, 100),                              # nobody lives there
             across("Miera iela", *spot["MIERA IELA"]), across(cls.theirs, *spot[cls.theirs]),
@@ -455,6 +478,10 @@ class StreetTests(unittest.TestCase):
                              + road(None, (x - 4100, y - 420), (x - 3900, y - 420))
                              + sum((road(None, (fx - 100, fy + off), (fx + 100, fy + off))
                                     for fx, fy in cls.farms for off in (10, 950)), [])}}
+        # the records in the tile's name table: GARA IELA has one for each of the two villages
+        ids = {}
+        report["a tile"]["records"] = [-1 if not tags or not tags.get("name") else ids.setdefault(
+            (tags["name"], tags["name"] == "Gara iela" and min(a[0], b[0]) >= x + 1500), len(ids)) for a, b, _, _, tags in report["a tile"]["roads"]]
         addresses = lu.Points((point, street, homes.number[k]) for point, street, k in homes.points)
         blocks = lu.lit_for_tiles(cls.lit, "LV", report, None, incoming, points=(addresses, []),
                                   settled=(lp.Atlas(cls.places, []), homes))
@@ -567,6 +594,13 @@ class StreetTests(unittest.TestCase):
         skersu, = self.streets("PIRMAJI")["SKERSU IELA"]
         self.assertEqual([name(it) for it in gara.items], ["SKERSU IELA"])
         self.assertEqual([name(it) for it in skersu.items], ["GARA IELA"])
+
+    def test_a_street_through_two_villages_has_in_each_the_crossings_there(self):
+        """The unit looks for a crossing on the part of the street beside its record alone."""
+        name = lambda it: self.s.name_text(*self.s.hit(it[0].value))
+        gara, = self.streets("OTRAJI")["GARA IELA"]
+        gala, = self.streets("OTRAJI")["GALA IELA"]
+        self.assertEqual(([name(it) for it in gara.items], [name(it) for it in gala.items]), (["GALA IELA"], ["GARA IELA"]))
 
     def test_houses_without_a_road_of_their_street(self):
         """The street is on the road nearest to them, here GARA IELA."""
