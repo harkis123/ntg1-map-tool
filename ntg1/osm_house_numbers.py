@@ -1,7 +1,7 @@
 """House numbers from OpenStreetMap for a rebuilt XAC tile (ROADMAP M5).
 
-The disc's own numbers are kept (moved onto the new links by ``osm_xac.build``); OSM adds
-the numbers the disc does not have on that street. Steps:
+A house of OSM has its number on the link beside it; the disc's own numbers (moved onto the
+new links by ``osm_xac.build``) stay behind those where OSM lacks one of them. Steps:
 
 1. Address points: OSM nodes and ways (buildings, centroid) with ``addr:housenumber`` and
    ``addr:street``; the leading digits are the number (the disc stores no letter
@@ -12,13 +12,15 @@ the numbers the disc does not have on that street. Steps:
    (``addr:place``: a village without street names) takes the place name as its street:
    the disc names such a village's roads after the village.
 2. Each point goes to the nearest new link carrying its street's name ID, within
-   ``MAX_M``, on the left (low nibble) or right (high nibble) of the link's stored
-   a -> b direction.
+   ``MAX_M``, or to one about as near (``NEAR_M``) whose middle is nearer, on the left (low
+   nibble) or right (high nibble) of the link's stored a -> b direction.
 3. Per link and side, the numbers become runs of every second number (nibble 3) where
    they step by 2, else single numbers; one group per link pairs the left and right runs.
-4. ``append_groups`` adds the groups at the end of each street's record. Records written by
-   ``xac_refs.rebuild_house_numbers`` start with an absolute reference, and the new groups
-   use absolute references only, so no front-coded delta changes meaning.
+4. ``renew`` writes the record of each such street: first the groups of the houses, then
+   the disc's groups that have a number OSM does not have on that street. The unit takes
+   the first group with the number and shows the middle of its first link
+   (docs/archive/REA-HOUSE-POSITION.md); a range of the disc, 1-31 along several links,
+   put number 25 at its start.
 
 Header +36 (the "address-entry count") has no known generation rule; the firmware only
 requires it to be positive (docs/archive/REA-HOUSE-HEADER-USES.md). It is raised by the
@@ -40,6 +42,11 @@ from .model import native
 # within 300 m of the link that carries their number on V19 (three country tiles of
 # Lithuania), one in nine is more than 80 m from it, the limit here until Dec 22
 MAX_M = 300.0
+# The unit shows a house at the middle of its link. A link of the street up to this much
+# farther than the nearest one takes the number when its middle is nearer: the houses near
+# a corner, beside a long link and a short one (3 % more within 50 m of the house, 134,615
+# addresses of four Lithuanian tiles; 200 m instead of 25 changes nothing more)
+NEAR_M = 25.0
 
 
 TWO_NUMBERS = ("CZ", "SK")             # countries whose "1234/5" is conscription/orientation
@@ -123,19 +130,21 @@ def near_to(roads):
     return lambda p: (p[0] // cx, p[1] // cy) in cells
 
 
-def nearest_links(points: list, nodes: dict, links: dict, street_links: dict, street_ids):
+def nearest_links(points: list, nodes: dict, links: dict, street_links: dict, street_ids, middle: bool = False):
     """For each of the ``points`` [((x, y), street, ...)] the nearest link that has a street
     of its name: (metres, link id, side "L" or "R", name ID), or None when that is farther
     than ``MAX_M``. ``nodes``: id -> (x, y); ``links``: id -> (a, b); ``street_links``: name
-    ID -> [link ids]; ``street_ids(street)``: the name IDs of the streets of that name."""
+    ID -> [link ids]; ``street_ids(street)``: the name IDs of the streets of that name.
+    ``middle``: of that street's links within ``NEAR_M`` of the nearest, the one whose
+    middle is nearest."""
     reach = MAX_M / (111320 * 0.000009)             # south-north, native units
     near = near_to([tuple(nodes[n] for n in links[lid]) for lid in {lid for lids in street_links.values() for lid in lids}])
     for (x, y), street, *_ in points:
         if not near((x, y)):
             yield None
             continue
-        k = _scale(y)
-        best = None
+        k, unit = _scale(y), 111320 * 0.000009
+        best, found = None, []
         for i, lid in ((i, lid) for i in street_ids(street) for lid in street_links.get(i, ())):
             a, b = links[lid]
             (ax, ay), (bx, by) = nodes[a], nodes[b]
@@ -145,21 +154,28 @@ def nearest_links(points: list, nodes: dict, links: dict, street_links: dict, st
             px, py = (x - ax) * k, y - ay
             L = dx * dx + dy * dy
             t = 0.0 if L == 0 else max(0.0, min(1.0, (px * dx + py * dy) / L))
-            d = math.hypot(px - t * dx, py - t * dy) * 111320 * 0.000009
-            if best is None or d < best[0]:
-                best = d, lid, "L" if dx * py - dy * px > 0 else "R", i
-        yield best if best is not None and best[0] <= MAX_M else None
+            d = math.hypot(px - t * dx, py - t * dy) * unit
+            if middle or best is None or d < best[0]:
+                it = d, lid, "L" if dx * py - dy * px > 0 else "R", i
+                best = it if best is None or d < best[0] else best
+                if middle:
+                    found.append((math.hypot(px - dx / 2, py - dy / 2) * unit, it))
+        if best is not None and best[0] > MAX_M:
+            best = None
+        if best is not None and len(found) > 1:
+            best = min(((m, it) for m, it in found if it[0] <= best[0] + NEAR_M and it[3] == best[3]), key=lambda f: f[0])[1]
+        yield best
 
 
 def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None) -> tuple:
     """Assign points [((x, y), street, number, ...)] to links: each number to the nearest
-    street of its name (``nearest_links``; one name has several name IDs,
+    street of its name (``nearest_links`` with ``middle``; one name has several name IDs,
     ``street_records``). ``piece``: {(name ID, link id): k} where one name ID has several
     streets apart; a number is placed once on each. Returns ({(name ID, link id): {"L": set,
     "R": set}}, unplaced count)."""
     best_of = {}                        # (name ID, its street, number) -> (distance, link, side)
     unplaced = 0
-    for (_, _, number, *_), best in zip(points, nearest_links(points, nodes, links, street_links, street_ids)):
+    for (_, _, number, *_), best in zip(points, nearest_links(points, nodes, links, street_links, street_ids, middle=True)):
         if best is None:
             unplaced += 1
             continue
@@ -212,26 +228,48 @@ def numbers_by_street(section: bytes) -> dict:
     return out
 
 
-def encode_street(items: list) -> tuple:
-    """``items``: [(left set, right set, (block, word))] -> (record bytes, sides added)."""
-    body, sides = bytearray(), 0
-    for left, right, ref in items:
-        for lg, rg in link_groups(left, right):
-            body += encode_group(lg, rg, [ref])
-            sides += (lg is not None) + (rg is not None)
-    return bytes(body), sides
+def street_groups(items: list) -> list:
+    """The groups of ``items`` [(left set, right set, (block, word))], for
+    ``xac_refs.join_groups``: in the order of their links, so that most references are short."""
+    return [(encode_group(lg, rg, [ref])[:-3], [ref])           # without its own, absolute reference
+            for left, right, ref in sorted(items, key=lambda i: i[2]) for lg, rg in link_groups(left, right)]
 
 
-def append_groups(section: bytes, extra: dict, sides: int) -> bytes:
-    """HAUSNUMMERN section (with frame) with ``extra[name ID]`` bytes appended to each
-    street's record; header +36 raised by ``sides``."""
-    if not extra:
-        return section
+def _sides(groups: list) -> int:
+    return sum((head[0] & 15 > 0) + (head[0] >> 4 > 0) for head, _ in groups)
+
+
+def renew(section: bytes, streets: dict, known) -> tuple:
+    """(HAUSNUMMERN section with frame, groups of the disc left out) with the records of
+    ``streets`` {name ID: [(left set, right set, (block, word))]} written anew: these
+    numbers first, then the groups the record had, but for those whose every number is in
+    ``known(name ID, chain)``, the numbers the street now has where that chain runs.
+    Header +36 follows the number of sides."""
+    from .core import Section
+    from .housenumbers import HouseNumberDecoder
+    from .xac_refs import join_groups, record_groups
+    if not streets:
+        return section, 0
     count, t_off, t_size, entries, p_off, p_size = unpack_from(">6I", section, 24)
     bounds = [int.from_bytes(section[t_off + 3 * i:t_off + 3 * i + 3], "big") for i in range(count)]
     records = [section[p_off + bounds[i]:p_off + bounds[i + 1]] for i in range(count - 1)]
-    for nid, data in extra.items():
-        records[nid] = records[nid] + data
+    have = HouseNumberDecoder.decode(section, Section("HAUSNUMMERN", 0, len(section), 5, 0))["streets"]
+    sides = dropped = 0
+    for nid, items in streets.items():
+        old, _ = record_groups(records[nid])
+        read = have.get(nid, [])
+        if len(read) != len(old):
+            raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old), len(read)))
+        keep = []
+        for group, g in zip(old, read):
+            numbers = [side.numbers() for side in (g.left, g.right)]
+            if any(numbers) and set().union(*(n or () for n in numbers)) <= known(nid, group[1]):
+                dropped += 1
+            else:
+                keep.append(group)
+        new = street_groups(items) + keep
+        sides += _sides(new) - _sides(old)
+        records[nid] = join_groups(new)
     new_bounds = [0]
     for r in records:
         new_bounds.append(new_bounds[-1] + len(r))
@@ -245,4 +283,4 @@ def append_groups(section: bytes, extra: dict, sides: int) -> bytes:
     body = bytes(head) + b"".join(records)
     out = bytearray(body + bytes(-len(body) % 4))
     pack_into(">I", out, 16, len(out) - 20)
-    return bytes(out)
+    return bytes(out), dropped

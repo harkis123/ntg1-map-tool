@@ -356,6 +356,47 @@ def swap_sides(head: bytes):
         return None
 
 
+def record_groups(record: bytes, prev: Optional[tuple] = None) -> tuple:
+    """([(head bytes: flags and sides, [(block, word)...])], last reference) of a street's
+    house-number record. ``prev``: the reference a relative first element counts from (a
+    record written by ``rebuild_house_numbers`` or ``join_groups`` starts absolute)."""
+    groups, p = [], 0
+    while p < len(record):
+        flags = record[p]
+        q = p + 1 + _SIDE_BYTES[flags & 15] + _SIDE_BYTES[flags >> 4]
+        head_bytes, chain = record[p:q], []
+        while True:
+            h = record[q]
+            size = _CHAIN_LENGTH[h & 0x60]
+            item = record[q:q + size]
+            demand(len(item) == size, "Chain past the record")
+            if size == 3:
+                prev = (item[2], ((item[0] & 0x3F) << 8) | item[1])
+            elif size == 2:
+                prev = (prev[0], prev[1] + ((((item[0] & 0x1F) << 8) | item[1]) - 0x1000))
+            else:
+                prev = (prev[0], prev[1] + (item[0] & 0x1F) - 0x10)
+            chain.append(prev)
+            q += size
+            if not h & 0x80:
+                break
+        groups.append((head_bytes, chain))
+        p = q
+    return groups, prev
+
+
+def join_groups(groups: list) -> bytes:
+    """A record of ``record_groups``' groups, its chains in the shortest form: absolute at
+    the start of the record and on a block change."""
+    out, prev = bytearray(), None
+    for head_bytes, chain in groups:
+        out += head_bytes
+        for i, ref in enumerate(chain):
+            out += _chain_element(1, i + 1 < len(chain), prev, *ref)
+            prev = ref
+    return bytes(out)
+
+
 def rebuild_house_numbers(section: bytes, chain_fn, unreadable: Optional[list] = None) -> bytes:
     """HAUSNUMMERN section (with frame) with new link chains: ``chain_fn(name id, group
     number, [(block, word)...])`` returns the new chain, or (chain, flip) where ``flip``
@@ -376,31 +417,8 @@ def rebuild_house_numbers(section: bytes, chain_fn, unreadable: Optional[list] =
         if rec[:1] == b"\0":                # alias of an earlier street: no links
             new_records.append(rec)
             continue
-        out, p, n, gi = bytearray(), 0, len(rec), 0
-        groups = []
         try:
-            while p < n:
-                flags = rec[p]
-                q = p + 1 + _SIDE_BYTES[flags & 15] + _SIDE_BYTES[flags >> 4]
-                head_bytes = rec[p:q]
-                chain = []
-                while True:
-                    h = rec[q]
-                    size = _CHAIN_LENGTH[h & 0x60]
-                    item = rec[q:q + size]
-                    demand(len(item) == size, "Chain past the record")
-                    if size == 3:
-                        prev = (item[2], ((item[0] & 0x3F) << 8) | item[1])
-                    elif size == 2:
-                        prev = (prev[0], prev[1] + ((((item[0] & 0x1F) << 8) | item[1]) - 0x1000))
-                    else:
-                        prev = (prev[0], prev[1] + (item[0] & 0x1F) - 0x10)
-                    chain.append(prev)
-                    q += size
-                    if not h & 0x80:
-                        break
-                groups.append((head_bytes, chain))
-                p = q
+            groups, prev = record_groups(rec, prev)
         except (IndexError, TypeError, InvalidError):
             # TypeError: a relative element after an unreadable record (``prev`` unknown)
             prev = None
@@ -408,20 +426,16 @@ def rebuild_house_numbers(section: bytes, chain_fn, unreadable: Optional[list] =
                 unreadable.append(name)
             new_records.append(b"")
             continue
-        new_prev = None
+        kept = []
         for gi, (head_bytes, chain) in enumerate(groups):
             new_chain = chain_fn(name, gi, chain)
             if isinstance(new_chain, tuple):
                 new_chain, flip = new_chain
                 if flip and new_chain:
                     head_bytes = swap_sides(head_bytes) or head_bytes
-            if not new_chain:
-                continue
-            out += head_bytes
-            for i, ref in enumerate(new_chain):
-                out += _chain_element(1, i + 1 < len(new_chain), new_prev, *ref)
-                new_prev = ref
-        new_records.append(bytes(out))
+            if new_chain:
+                kept.append((head_bytes, new_chain))
+        new_records.append(join_groups(kept))
     payload = b"".join(new_records)
     new_bounds = [0]
     for r in new_records:

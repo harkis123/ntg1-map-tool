@@ -115,17 +115,39 @@ class RuleTests(unittest.TestCase):
         sec = _section([bytes([0x01, 5, 0x40, 0x10, 0x00]), b"\0\0", bytes([0xD3, 1, 9, 0x97, 0x40, 0, 0]), b""])
         self.assertEqual({k: n for k, n in ohn.numbers_by_street(sec).items() if n}, {0: {5}, 1: {5}, 2: set(range(1, 10))})
 
-    def test_append_groups_decodes(self):
-        rec0 = bytes([0x01, 5, 0x40, 0x10, 0x00])       # number 5 left, block 0 word 16
-        sec = _section([rec0, b""])
-        data, sides = ohn.encode_street([({7, 9}, {8}, (1, 32))])
-        self.assertEqual(sides, 2)
-        new = ohn.append_groups(sec, {1: data}, sides)
-        d = HouseNumberDecoder.decode(new, Section("HAUSNUMMERN", 0, len(new), 5, 0))
-        self.assertEqual([(g.left.numbers(), g.chain) for g in d["streets"][0]], [([5], [(0, 16)])])
-        g = d["streets"][1][0]
-        self.assertEqual((g.left.numbers(), g.right.numbers(), g.chain), ([7, 9], [8], [(1, 32)]))
-        self.assertEqual(d["entries"], 5)
+    def test_the_middle_of_the_link_decides_between_two_that_are_near(self):
+        nodes = {"a": (0, 0), "b": (0, 4000), "c": (300, 0), "d": (2000, 0)}
+        links = {1: ("a", "b"), 2: ("a", "c"), 3: ("c", "d")}       # a long link north, a short one and a long one east
+        house = ((12, 12), "X", 1)                                  # at the corner, 12 m north of link 2, 18 m east of link 1
+        for ids, want in (([1, 2], (2, "L")), ([1, 3], (1, "R"))):
+            found, _ = ohn.place([house], nodes, links, {7: ids}, lambda s: [7])
+            self.assertEqual(found, {(7, want[0]): {"L": {1} if want[1] == "L" else set(), "R": {1} if want[1] == "R" else set()}})
+        # another street of the name is not taken for its middle, nor a link 40 m farther
+        self.assertEqual(list(ohn.nearest_links([((3, 30), "X", 1)], nodes, links, {7: [1], 8: [2]}, lambda s: [7, 8], middle=True))[0][3], 7)
+        self.assertEqual(list(ohn.nearest_links([((3, 45), "X", 1)], nodes, links, {7: [1, 2]}, lambda s: [7], middle=True))[0][1], 1)
+        self.assertEqual(list(ohn.nearest_links([((3, 20), "X", 1)], nodes, links, {7: [1, 2]}, lambda s: [7]))[0][1], 1)
+
+    def test_renew(self):
+        # street 0: 1-9 odd left with 2-8 even right along two links, then 21; street 1: nothing; 2: alias of 0; 3: number 5
+        rec0 = bytes([0xD3, 1, 9, 0x97, 0xC0, 0x10, 0x00, 0x18]) + bytes([0x01, 21, 0x40, 0x40, 0x00])
+        sec = _section([rec0, b"", b"\0\0", bytes([0x01, 5, 0x40, 0x10, 0x00])])
+        groups = lambda s: {i: [(g.left.numbers(), g.right.numbers(), g.chain) for g in gs] for i, gs in HouseNumberDecoder.decode(
+            s, Section("HAUSNUMMERN", 0, len(s), 5, 0))["streets"].items() if gs}
+        entries = lambda s: HouseNumberDecoder.decode(s, Section("HAUSNUMMERN", 0, len(s), 5, 0))["entries"]
+        before = groups(sec)
+        houses = {0: [({7, 9}, {8}, (1, 32)), ({3}, set(), (0, 24))], 1: [(set(), {4}, (0, 16))]}
+        new, dropped = ohn.renew(sec, houses, lambda nid, chain: {3, 7, 8, 9})
+        self.assertEqual(dropped, 0)
+        after = groups(new)
+        self.assertEqual([g[2] for g in after[0]], [[(0, 24)], [(1, 32)]] + [g[2] for g in before[0]])    # the houses first
+        self.assertEqual((after[0][0][0], after[0][1][:2], after[0][2:]), ([3], ([7, 9], [8]), before[0]))
+        self.assertEqual((after[1][0][1:], after[3]), (([4], [(0, 16)]), before[3]))
+        self.assertEqual(entries(new) - entries(sec), 4)                                                # sides added
+        # with every number of a group on the street it goes, the other stays
+        new, dropped = ohn.renew(sec, houses, lambda nid, chain: set(range(1, 10)))
+        self.assertEqual((dropped, groups(new)[0][2:]), (1, before[0][1:]))
+        self.assertEqual(entries(new) - entries(sec), 2)
+        self.assertEqual(ohn.renew(sec, {}, None), (sec, 0))
 
     def test_swap_sides(self):
         from ntg1.xac_refs import swap_sides

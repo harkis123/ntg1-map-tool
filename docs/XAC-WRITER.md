@@ -711,14 +711,21 @@ keeps bit 23 and gets it when it meets a street it did not meet on the disc.
 street holds groups: a flags byte (low nibble the left side, high
 nibble the right, of the link's stored direction), the numbers, and a chain
 of link references ([archive/HOUSE-NUMBERS.md](archive/HOUSE-NUMBERS.md)).
-The disc's groups are kept; OSM adds the numbers a street does not have:
-address points (`addr:housenumber` with `addr:street`, on nodes and
+Address points (`addr:housenumber` with `addr:street`, on nodes and
 buildings; the leading digits, as the disc stores no letter suffixes) go to
 the nearest link that has a street of that name, whichever of its records,
 within 300 m (80 m until Dec 22; destination entry takes them as far, and
 the disc has them as far: one number in nine is for a house more than 80 m
 from its link), on its left or right; a record with streets in two places has
-the numbers of both. The disc's own numbers whose road is gone go to the
+the numbers of both. Of the links of the street within 25 m of the nearest,
+the one whose middle is nearest to the house takes the number, because the
+unit shows a house at the middle of the first link of the first group that
+has its number ([archive/REA-HOUSE-POSITION.md](archive/REA-HOUSE-POSITION.md)).
+For the same reason the groups from OSM come first in a record and the
+disc's behind them, and only those with a number OSM does not have on that
+street (until Dec 22 the disc's came first and OSM added what they lacked:
+a range such as 1–31 along several links put number 25 at its start, and in
+Lithuania 30,000 addresses more than 300 m from the house). The disc's own numbers whose road is gone go to the
 nearest link of the same record, or, when that is more than 300 m away, to
 the nearest road.
 **Czech and Slovak numbers** written `1234/5` (conscription number /
@@ -728,10 +735,9 @@ four Czech tiles are the orientation number of an OSM address on the same
 street nearby, 81 only the conscription number). **Village addresses**
 (`addr:place`, no street) count as the street named like the place: the
 original names the roads of villages without street names after the
-village (`CZ06`: 6,654 of 26,256 named links). Numbers then go
-per link and side;
-per link and side, steps of 2 become a run (nibble 3), other numbers stay
-single; one group per link, with an absolute reference. Records that start
+village (`CZ06`: 6,654 of 26,256 named links). Per link and side, steps of 2
+become a run (nibble 3), other numbers stay single; the groups are in the
+order of their links, with relative references where they fit. Records that start
 with `00` are **aliases** of an earlier street (`00 nn`: the street
 `nn + 1` names back; Monaco's two are duplicates of the name before them):
 they have no links and are copied unchanged. Header +36 has no known

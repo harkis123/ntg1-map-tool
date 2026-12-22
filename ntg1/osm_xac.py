@@ -1264,9 +1264,10 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         report["house_numbers_unreadable"] = len(unreadable)
         new_hn = xac_refs.extend_house_numbers(new_hn, len(additions))
 
-        # house numbers from OSM that the street does not have yet, each on the nearest road
-        # with the street's name, whichever record of that name the road has. A record can
-        # hold two streets (on the disc one name in two villages of a town): each has its own numbers
+        # house numbers from OSM, each on the nearest road with the street's name, whichever
+        # record of that name the road has; the disc's groups come after them, and only
+        # where they have a number more (``ohn.renew``). A record can hold two streets (on
+        # the disc one name in two villages of a town): each has its own numbers
         from .core import Section
         from .housenumbers import HouseNumberDecoder
         piece = {(nid, lid): k for nid, lids in street_links.items() for k, street in enumerate(
@@ -1287,21 +1288,19 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             slot = merged.setdefault((alias.get(nid, nid), lid), {"L": set(), "R": set()})
             slot["L"] |= sides_["L"]
             slot["R"] |= sides_["R"]
-        per_street = collections.defaultdict(list)
+        per_street, given = collections.defaultdict(list), collections.defaultdict(set)
         added = 0
-        for (nid, lid), sides_ in sorted(merged.items(), key=lambda kv: (kv[0][0], link_of[kv[0][1]])):
-            known = there(nid, lid)
-            left, right = sides_["L"] - known, sides_["R"] - known
-            if left or right:
-                per_street[nid].append((left, right, link_of[lid]))
-                added += len(left) + len(right)
-        extra, sides_added = {}, 0
-        for nid, items in per_street.items():
-            extra[nid], s = ohn.encode_street(items)
-            sides_added += s
-        new_hn = ohn.append_groups(new_hn, extra, sides_added)
+        for (nid, lid), sides_ in merged.items():
+            both = sides_["L"] | sides_["R"]
+            per_street[nid].append((sides_["L"], sides_["R"], link_of[lid]))
+            given[nid, piece.get((nid, lid))] |= both
+            added += len(both - there(nid, lid))
+
+        def now(nid, chain):            # the numbers of OSM on the street, or streets, of these links
+            return set().union(*(given.get((nid, k), ()) for k in {piece.get((nid, lid_at.get(ref))) for ref in chain} | {None}))
+        new_hn, dropped = ohn.renew(new_hn, per_street, now)
         report.update(osm_house_numbers=sum(len(s["L"]) + len(s["R"]) for s in placed.values()),
-                      house_numbers_added=added, house_numbers_unplaced=unplaced)
+                      house_numbers_added=added, house_numbers_unplaced=unplaced, house_number_groups_replaced=dropped)
 
     # POIs: a half keeps those in its area
     po_sec = next((s for s in old_secs if s.name == "LOCAL POIS"), None)
@@ -2037,7 +2036,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 13          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run, 13: motorways and carriageways as OSM has them, no pair words from a few links of a kind
-LAYOUT_VERSION = 17         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice
+LAYOUT_VERSION = 18         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 
