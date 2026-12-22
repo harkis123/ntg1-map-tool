@@ -458,7 +458,7 @@ layer-0 polylines):
 | 9 / 10 | one-way along / against the polyline's point order (443 and 390 cases right, 1 wrong) |
 | 11 | tunnel |
 | 12 | bridge |
-| 13 | ferry (rare) |
+| 13 | ferry line, in the category of its class (never 0 on layers 0–3; on layer 4 class 1 is `0x402000`, the road bit stays) |
 | 17–19 | label priority: 0 = unnamed, 1–7 rise with the street's total length (medians about 100 m … several km) |
 | 20–21 | pedestrian (with category 7) |
 | 22 | set on categories 1–7, clear on category 0: a motorway is `0x000000` plus tunnel, bridge, direction and priority bits (Luxembourg, Dec 3: `A1`, `A3`, `A6` of class 1 and `A13`, `A7` of class 2 alike; class-2 roads that are not motorways are `0x400001`) |

@@ -654,7 +654,7 @@ def kept_nodes(graph: Graph, links: set) -> set:
     for node, inc in near.items():
         if node in graph.border or len(inc) != 2 or inc[0].id == inc[1].id:
             kept.add(node)
-        elif inc[0].cls != inc[1].cls:
+        elif inc[0].cls != inc[1].cls or inc[0].ferry != inc[1].ferry:
             kept.add(node)
         elif _conflict(_travel_through(inc[0], node), _travel_through(inc[1], node, leaving=True)):
             kept.add(node)              # opposite one-ways meet: a higher-level link has one direction

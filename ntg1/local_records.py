@@ -39,6 +39,7 @@ CHAIN_MASK = 0x40001E00
 PAIR_ROUNDABOUT, PAIR_TUNNEL = 0x0100, 0x0800
 PAIR_NO_CHAIN = PAIR_ROUNDABOUT | PAIR_TUNNEL | 0x0004 | 0x0040   # pair word 0: these links are in no chain
 PAIR_INTERNAL = PAIR_ROUNDABOUT | 0x0040
+PAIR_FERRY = 0x0400                     # pair word 1: the unit's route option Ferry (0x0200: Cartrain)
 ATTR_INTERNAL = 0x0300                  # attribute bits 8 and 9: link inside a junction
 MAX_JUNCTION_LINKS = 60                 # larger groups of internal links are skipped
 # speed categories (attribute bits 7-5 hold category - 1): a typical speed for each, and the lower limits
@@ -77,6 +78,10 @@ class GLink:
     @property
     def internal(self) -> bool:
         return bool(self.word & ATTR_INTERNAL) or bool(self.pair and self.pair[0] & PAIR_INTERNAL)
+
+    @property
+    def ferry(self) -> bool:
+        return len(self.pair) > 1 and bool(self.pair[1] & PAIR_FERRY)
 
     @property
     def chainable(self) -> bool:

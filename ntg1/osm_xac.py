@@ -30,6 +30,7 @@ from .core import InvalidError, demand
 from .osm_tile import BORDER_SNAP_M as BORDER_SNAP
 from . import attribute_encode as ae
 from . import progress as P
+from .local_records import PAIR_FERRY
 from . import xac_tile, xac_vector as xv
 
 
@@ -629,9 +630,14 @@ def level2_tile(tile, runs, graph, tables, old_level2, dictionary, headers: Opti
         speed = next((k for k, lim in enumerate(SPEED_LIMITS) if mean > lim), 7)
         w = ((w & ~LEVEL2_CLEAR) | LEVEL2_SET) & ~0xE0 | (speed << 5)
         cost = run_cost(graph, tables, tile, run)
+        pair = tile.links[s].pair
+        ferry = len(pair) > 1 and pair[1] & PAIR_FERRY          # (never a road and a ferry in one run)
+        if ferry:                       # as on the disc: the pair words, and no "high-speed road" (bit 19)
+            w = w & ~0x80000 | 0x40000000
         index, extra = xac_tile.attribute_entry(w, dictionary, cache)
+        extra = list(extra) + ([p & 0x7FFF for p in pair] if ferry else [])
         suffix = [encode_base4(int(round(total))), encode_base4(int(cost))]
-        payloads[i] = xv.LinkPayload(0, None, index, list(extra), [], suffix)
+        payloads[i] = xv.LinkPayload(0, None, index, extra, [], suffix)
         glinks[i] = GLink(i, a, b, w, (), (decode_base4(suffix[0]), decode_base4(suffix[1])))
         for n in (a, b):
             if n not in nodes:
@@ -1972,7 +1978,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 14         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names
+LAYOUT_VERSION = 15         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

@@ -80,6 +80,8 @@ payload's "more words follow" marker, not an attribute.
 | word 0, bit 1 | unpaved road (also private / service roads) | tracks and unpaved 98 % / 16 % |
 | word 0, bit 2 | pedestrian-related | footways etc. 32 % / 0 % |
 | word 1, bit 7 | ramp | 98 % / 25 % |
+| word 1, bit 10 | **ferry**: the unit's route option *Ferry*, bit 10 of the two words read as one ([REA-ROUTE-OPTION-SEMANTICS](archive/REA-ROUTE-OPTION-SEMANTICS.md)) | every link of the lines named in `ZF-NAMEN` (`KLAIPEDA-KIEL`, `DOVER-CALAIS`) |
+| word 1, bit 9 | **car train** (option *Cartrain*) | `CHANNEL TUNNEL`, `VEREINATUNNEL` |
 
 ## List (bit 29)
 

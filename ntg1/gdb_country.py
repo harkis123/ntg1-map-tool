@@ -11,7 +11,8 @@ Rules measured on the original (docs/GDB-LIT.md, "A country's roads"):
 * category 0 is a motorway, written without the road bit (``0x400000``); the others
   follow the functional class (1 = classes 1 and 2 ... 4 = local, 6 = restricted, 7 = no
   vehicles, with ``0x300000``); on layer 4 category 0 is class 1, motorway or not;
-  ``0x800`` tunnel, ``0x1000`` bridge;
+  ``0x800`` tunnel, ``0x1000`` bridge, ``0x2000`` ferry (a line in the category of its class,
+  never a motorway; its road bit stays at category 0, too);
 * one-way bits only at layer 0; from layer 1 up the shape is simplified to a few grid
   steps and short lines that touch no other are left out; from layer 2 up there are
   neither bridges nor dead ends shorter than four grid steps. (The original
@@ -55,6 +56,7 @@ TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
 CLASS_LAYER = 4                                         # from this layer up functional class 1 is category 0, too
 CLASS_1 = 0x1                                           # a segment's bit for that class (not one of the attribute's)
+FERRY = 0x2000                                          # a ferry line
 KEPT_ACCENTS = "ÄÖÜ"
 PLAIN_SHIELD = " "                                      # as France's D and Poland's national roads have it
 
@@ -81,7 +83,8 @@ def category(word: int, tags: Optional[dict]) -> int:
 
 
 def segment_bits(word: int, at) -> int:
-    return (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0) | (CLASS_1 if functional_class(word) == 1 else 0)
+    return (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0) | (FERRY if at.ferry else 0) \
+        | (CLASS_1 if functional_class(word) == 1 else 0)
 
 
 def on_layer(cat: int, bits: int, layer: int) -> tuple:
@@ -89,7 +92,7 @@ def on_layer(cat: int, bits: int, layer: int) -> tuple:
     of class 1 look like motorways; no bridges where there are no names."""
     if layer >= CLASS_LAYER and cat == 1 and bits & CLASS_1:
         cat = 0
-    return cat, bits & (0x1800 if layer in NAME_LAYERS else 0x800)
+    return cat, bits & ((0x1800 if layer in NAME_LAYERS else 0x800) | FERRY)
 
 
 def base_attribute(cat: int, tunnel: bool, bridge: bool) -> int:
@@ -950,7 +953,8 @@ def layer_lines(segs, layer: int, shift: int):
         priority = 0
         if text:
             priority = min(1 + sum(length[text] >= m * scale for m in LABEL_LENGTHS), PRIORITY_CAP.get(layer, 7))
-        attribute = base_attribute(cat, bool(bits & 0x800), bool(bits & 0x1000)) | priority << 17
+        attribute = base_attribute(cat, bool(bits & 0x800), bool(bits & 0x1000)) | priority << 17 \
+            | (FERRY | ROAD if bits & FERRY else 0)
         if layer == 0 and sign:
             attribute |= 0x200 if sign > 0 else 0x400
         pts = simplify(pts, SIMPLIFY_STEPS.get(layer, 0.0) * (1 << shift))
@@ -977,6 +981,18 @@ def _outside_runs(points: list, inside: list) -> list:
     if cur:
         runs.append(cur)
     return [r for r in runs if len(r) >= 2]
+
+
+def _to_edge(a: tuple, b: tuple, inside) -> tuple:
+    """The point (x, y, flags) of the piece from ``a``, inside the area, to ``b``, outside
+    it, where it leaves the area. A road is cut at its next point inside; a ferry's pieces
+    are tens of kilometres long, and a line that is not kept would run on that far."""
+    while abs(a[0] - b[0]) > 1 or abs(a[1] - b[1]) > 1:
+        m = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2, a[2])
+        if m[:2] in (a[:2], b[:2]):
+            break
+        a, b = (m, b) if inside(m) else (a, m)
+    return a
 
 
 class _Index:
@@ -1259,7 +1275,14 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
         else:
             stats["old_cut"] += 1
             for run in _outside_runs(e.points, flags):
-                kept.append((e.attribute, e, [e.points[i] for i in run], False))
+                pts = [e.points[i] for i in run]
+                if e.attribute & FERRY:
+                    there = lambda p: area.inside((origin[0] + (p[0] << L.shift), origin[1] + (p[1] << L.shift)))
+                    if flags[run[0]]:
+                        pts[0] = _to_edge(pts[0], pts[1], there)
+                    if flags[run[-1]]:
+                        pts[-1] = _to_edge(pts[-1], pts[-2], there)
+                kept.append((e.attribute, e, pts, False))
 
     new = []                                # (attribute, text, points, extra, length)
     for attribute, text, pts, extra in index.in_box(box):

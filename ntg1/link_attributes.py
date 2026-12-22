@@ -43,6 +43,7 @@ class LinkAttributes:
     bridge: Optional[bool] = None       # pair word 0 bit 10 (weaker)
     unpaved: Optional[bool] = None      # pair word 0 bit 1 (also private/service roads)
     ramp_pair: Optional[bool] = None    # pair word 1 bit 7
+    ferry: Optional[bool] = None        # pair word 1 bit 10 (the unit's route option)
 
     @property
     def speed_kmh(self) -> tuple:
@@ -66,6 +67,7 @@ def decode(word: int, pair: Sequence[int] = ()) -> LinkAttributes:
         a.bridge = bool((w0 >> 10) & 1)
         a.unpaved = bool((w0 >> 1) & 1)
         a.ramp_pair = bool((w1 >> 7) & 1)
+        a.ferry = bool((w1 >> 10) & 1)
     return a
 
 
