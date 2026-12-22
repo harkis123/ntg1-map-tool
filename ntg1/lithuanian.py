@@ -56,3 +56,27 @@ def disc_text(name: str) -> str:
     text = _ORDINAL.sub(r"\1-\2", in_full(name))
     text = "".join(c if c.isalnum() or c in " .-,/()&" else " " for c in text)
     return " ".join(w for w in text.split() if w.strip("-"))
+
+
+# the last letters of a village's name -> what the disc has for them in the name of its road
+_GENITIVE = (("CIAI", "CIU"), ("AI", "U"), ("AS", "O"), ("TIS", "CIO"), ("TYS", "CIO"), ("DIS", "DZIO"), ("DYS", "DZIO"),
+             ("JIS", "JO"), ("JYS", "JO"), ("IS", "IO"), ("IS", "IES"), ("YS", "IO"), ("YS", "IU"), ("US", "AUS"),
+             ("TES", "CIU"), ("DES", "DZIU"), ("ES", "IU"), ("OS", "U"), ("A", "OS"), ("E", "ES"))
+_VILLAGE = {"KAIMAS", "VIENSEDIS", "MIESTELIS"}
+
+
+def is_village_road(text: str, village: str) -> bool:
+    """Whether ``text`` is what V19 calls the road of a village without street names: the
+    village's name in the genitive and ``KAIMAS`` or ``VIENSEDIS``, as ``MOZURU KAIMAS`` for
+    MOZURAI (both as the disc spells them)."""
+    words, name = text.split(), village.split()
+    if len(words) < 2 or words[-1] not in _VILLAGE or not name:
+        return False
+    number = name[-1:] if len(name) > 1 and set(name[-1]) <= set("IV") else []     # ANTAKALNIS II
+    if number:
+        name = name[:-1]
+    if words[-1 - len(number):-1] != number:
+        return False
+    stem, last = words[:len(words) - 1 - len(number)], name[-1]
+    return stem[:-1] == name[:-1] and any(
+        last.endswith(a) and stem[-1] == last[:len(last) - len(a)] + b for a, b in _GENITIVE)

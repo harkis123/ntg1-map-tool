@@ -2,8 +2,8 @@
 places").
 
 NAVTEQ's 2017 data names 1,771 places in Lithuania, OpenStreetMap has 20,925 settlements
-there. ``enter`` works on the result of ``lit_update`` and writes only what the original
-itself has:
+there. ``enter`` works on the result of ``lit_update``, in the records and lists that the
+original has:
 
 * a settlement is a **locality** (type 3 with field 57 = 0) of the commune around it, with
   a position and a name page that leads to its centre (type 36). A locality without
@@ -13,8 +13,12 @@ itself has:
   a list of its own, in which each place is told apart by its commune (a commune by the
   area above it, as ``KAUNO RAJONO SAVIVALDYBE``);
 * the commune's list of **centres** (54.6) names every locality;
+* the streets of a settlement are its **street set**. A street record is one place's, so a
+  street through two villages has one in each; a street name of several places leads to a
+  set of those places (``street_faults`` has the rules);
 * the addresses of a village without street names are the house numbers of a **street
-  record named like the village**, and the streets of a settlement are its **street set**.
+  record named like the village**, as the routing tiles name its roads. V19 calls such a
+  street ``MOZURU KAIMAS``; where it has one, that gets the numbers as well.
 
 The lists are laid out by the original's own rule (``layout``), which gives every list of
 Lithuania's and Latvia's places and streets in V19 and the town lists of Ireland (39,947
@@ -56,6 +60,7 @@ REACH_M = {5: 25000.0, 4: 12000.0}      # an address this near a settlement of t
 VILLAGE_M = 8000.0              # ... where the settlement is no city or town
 MATCH_M = 400.0                 # a street record of the same name this near is the street
 CROSS_M = 1500.0                # the record of a street that crosses a new one is this near
+BESIDE_M = (150.0, 500.0)       # a road without houses of its name is the settlement's whose houses are this near
 NO_REF = Ref(-1, -1)
 IDS = 600_000_000               # ids of new places (field 533); the original's end at 522 million
 STEP = 32                       # native units of a block's coarsest grid (shift 5)
@@ -169,14 +174,22 @@ class Atlas:
         return tuple(next((k for k, (_, area) in enumerate(level) if point in area), None) for level in self.levels)
 
     def settlement_of(self, name: str, point) -> Optional[int]:
-        """The settlement called ``name`` (disc spelling) that an address at ``point`` means."""
-        best = None
-        for i in self.by_name.get(name, ()):
-            st = self.settlements[i]
-            d = distance_m(st.point, point)
-            if d <= REACH_M.get(st.rank, VILLAGE_M) and (best is None or d < best[0]):
-                best = (d, i)
-        return best and best[1]
+        """The settlement called ``name`` (disc spelling) that an address at ``point`` means:
+        the nearest, but one in the same area as the address before others. Between the city
+        of Alytus and the village of that name, 4 km apart in two municipalities, 433 houses of
+        the city are nearer to the village. A town reaches as far as its municipality:
+        Palanga 17 km, Neringa 40."""
+        near = [(distance_m(self.settlements[i].point, point), i) for i in self.by_name.get(name, ())]
+        within = [(d, i) for d, i in near if d <= REACH_M.get(self.settlements[i].rank, VILLAGE_M)]
+        if len(within) == 1:
+            return within[0][1]
+        zones = self.zones(point) if near else ()
+
+        def level(i: int) -> int:           # the finest one that has both in one area
+            return next((k for k, z in enumerate(zones) if z is not None and self.settlements[i].zones[k] == z), len(zones))
+        if not within:
+            within = [(d, i) for d, i in near if self.settlements[i].rank >= 4 and level(i) < len(zones)]
+        return min(within, key=lambda n: (level(n[1]), n), default=(0, None))[1]
 
 
 def disc_name(name: str) -> str:
@@ -244,12 +257,15 @@ class Homes:
     """The addresses of the country with the settlement each belongs to: ``points`` as
     ``lit_update.entry_points`` has them, with the address's place in ``number`` and
     ``home`` for its number. OpenStreetMap's Lithuanian addresses name their settlement in
-    ``addr:city`` (1,085,118 of 1,085,313)."""
+    ``addr:city`` (1,085,118 of 1,085,313). ``unknown``: {place in ``home``: the name} of
+    those with no such settlement near, ``lone``: [(point, name, numbers)] of the same
+    without a street."""
 
     def __init__(self, atlas: Atlas, raw=()):
         from array import array
         from .lit_update import Points
         self.points, self.number, self.home = Points(), array("i"), array("i")
+        self.unknown, self.lone = {}, []
         self.lost = Counter()           # addresses without a settlement: by what was missing
         from .osm_house_numbers import house_numbers
         names = {}
@@ -268,7 +284,9 @@ class Homes:
             if i is None:
                 self.lost["no settlement of the name near"] += 1
                 if not street:
+                    self.lone.append((point, name, [n for n in numbers if n < 1 << 20]))
                     continue
+                self.unknown.update((len(self.home) + k, name) for k in range(len(numbers)))
             else:
                 st = atlas.settlements[i]
                 if tags.get("addr:postcode"):
@@ -280,6 +298,41 @@ class Homes:
                 self.points.add(point, street, len(self.number))
                 self.number.append(n if n < 1 << 20 else 0)
                 self.home.append(-1 if i is None else i)
+
+
+class _Houses:
+    """Whose houses stand beside a road: the country's addresses by place, in arrays."""
+
+    CELL = 256                  # native units
+
+    def __init__(self, homes: Homes, settlements: list):
+        from array import array
+        from .lit_update import _X, _Y, _in_order
+        self.xs, self.ys, self.home = homes.points.xs[:], homes.points.ys[:], homes.home[:]
+        for i, st in enumerate(settlements):
+            for (x, y), _ in st.numbers:
+                self.xs.append(x)
+                self.ys.append(y)
+                self.home.append(i)
+        cells = array("q", (x // self.CELL * _X + y // self.CELL + _Y for x, y in zip(self.xs, self.ys)))
+        self.cells, self.which = _in_order(cells, range(len(cells)), 32)
+
+    def beside(self, segments: list, metres: float) -> Counter:
+        """{settlement: its houses within ``metres`` of the segments}"""
+        from .lit_update import _X, _Y, _nearest_on
+        cell, near, out = self.CELL, defaultdict(set), Counter()
+        for a, b in segments:                   # cell -> the segments that can be so near to a house in it
+            dy = int(metres / (0.000009 * 111320)) + 1
+            dx = int(metres / (111320 / 72000 * math.cos(math.radians(max(abs(a[1]), abs(b[1])) * 0.000009)))) + 1
+            for gx in range((min(a[0], b[0]) - dx) // cell, (max(a[0], b[0]) + dx) // cell + 1):
+                for gy in range((min(a[1], b[1]) - dy) // cell, (max(a[1], b[1]) + dy) // cell + 1):
+                    near[gx * _X + gy + _Y].add((a, b))
+        for at, some in near.items():
+            lo = bisect.bisect_left(self.cells, at)
+            for k in self.which[lo:bisect.bisect_right(self.cells, at, lo)]:
+                if self.home[k] >= 0 and _nearest_on(some, (self.xs[k], self.ys[k]))[0] <= metres:
+                    out[self.home[k]] += 1
+        return out
 
 
 def read(paths: list, code: str, iso: str, raw, workers: int = 1) -> tuple:
@@ -375,6 +428,12 @@ class Book:
         b, e = self.home[id(old)]
         self.s.old._records[b][e] = new
 
+    def merge(self, page, k: int, item) -> None:
+        """Whatever pointed at the ``k``-th item of the list record ``page``, as it was decoded,
+        points at ``item``, whose record is ``Session.holder``'s."""
+        b, e = self.home[id(page)]
+        self.s.old._items[b][e + 1 + k] = item
+
     # -- lists --
     def loose(self, r) -> Record:
         """A record without positions, about to be written anew, has no block any more."""
@@ -389,8 +448,9 @@ class Book:
         names are those of another list (``member``: the reference to the name).
         ``owner``: whose list it is (field 102)."""
         s, texts, items = self.s, [e[0] for e in entries], [e[1] for e in entries]
-        pages = {id(p.items[0]): p for p in old.pages} if old else {}
-        firsts = [(p, p.items[0]) for p in old.pages] if old else []
+        still = {id(it) for it in items}
+        firsts = [(p, next(it for it in p.items if id(it) in still)) for p in old.pages] if old else []
+        pages = {id(it): p for p, it in firsts}
         indexes = {old._prefix(ix): ix for ix in old.indexes} if old else {}
         records, top, index_of = [], None, {}
         for part in layout(texts):
@@ -609,6 +669,26 @@ TOWN_FIELDS = tuple((f, s) for f, s in (
     (54, 16), (520, 0), (521, 0), (522, 0)))
 
 
+def _middle(houses: list) -> tuple:
+    """The middle of houses [(point, number)]."""
+    return sum(p[0] for p, _ in houses) // len(houses), sum(p[1] for p, _ in houses) // len(houses)
+
+
+def _groups(houses: list, cell: int = 1500) -> list:
+    """Houses [(point, number)] in groups that stand apart: those in cells that touch are one."""
+    at, out = defaultdict(list), []
+    for h in houses:
+        at[(h[0][0] // cell, h[0][1] // cell)].append(h)
+    while at:
+        todo, group = [min(at)], []
+        while todo:
+            x, y = todo.pop()
+            group += at.pop((x, y), ())
+            todo += [(gx, gy) for gx in (x - 1, x, x + 1) for gy in (y - 1, y, y + 1) if (gx, gy) in at]
+        out.append(group)
+    return out
+
+
 class _Town:
     """A place of the disc: ``name`` of the town list that its record names (field 102),
     ``texts`` all its names there, ``commune`` the commune's ``_Town`` (its own for a
@@ -682,6 +762,7 @@ class Stage:
         for c in found:
             t = self.towns[id(c.record)]
             t.streets = c
+        self.faults = len(street_faults(s, found, {rid: t.texts for rid, t in self.towns.items()}))    # the original's own
         self.communes = [t for t in self.towns.values() if t.record.get(57) == 1]
         for t in self.towns.values():
             t.centres = self._centres_of(t)
@@ -983,144 +1064,75 @@ class Stage:
     # -- streets --
     def streets(self, roads, homes: Homes) -> None:
         """The streets of every settlement in its commune's street list and, for a locality,
-        in its street set: the record of the name that stands on the street, or a new one
-        with the house numbers that the settlement has there. The addresses of a village
-        without street names are a street named like the village."""
-        from .lit_country import _TYPE_WORDS
-        from .lit_update import _nearest_on, _numbers
-        from .model_osm import normalize_name
-        from .street_names import disc_text, writable
-        b, s, count, settlements = self.book, self.s, self.count, self.atlas.settlements
+        in its street set, with the house numbers that the settlement has there. The
+        addresses of a village without street names are a street named like the village.
 
-        def key(text: str) -> tuple:        # with the numbers that ``normalize_name`` leaves out
-            return normalize_name(text), tuple(sorted(re.findall(r"\d+", text)))
-        known = defaultdict(list)               # key -> [(commune, name in its list, record, position)]
+        **A record is one place's** (``owner``): in the original no record is in the sets of
+        two localities (13,140 are in one in Lithuania, none in more). So a street of two
+        settlements has a record in each, with its own numbers: villages along one road
+        number their houses alike. A record of the disc that no locality has goes to the
+        settlement whose house on the street is nearest to it."""
+        from .lit_country import _TYPE_WORDS
+        from .lit_update import _nearest_on
+        from .street_names import disc_text, writable
+        b, count = self.book, self.count
+        self.owner = {}                         # id(record) -> its ``_Town``; of the disc's own none: no locality has it
+        self.known = defaultdict(list)          # ``_street_key`` -> [(commune, name in its list, record, position)]
         for c in self.communes:
-            places = []
-            for text, _, _, records in c.streets.names if c.streets is not None and c.streets.usable else ():
+            com, places = c.streets, []
+            for text, _, _, records in com.names if com is not None and com.usable else ():
                 for r in records:
                     places.append(b.native(r, r.get(34)))
-                    known[key(text)].append((c, text, r, places[-1]))
+                    self.known[self._street_key(text)].append((c, text, r, places[-1]))
             self._hold(c, places)
-        place_of = {t.node: t for t in self.towns.values() if t.node is not None}
-        self.new_streets = defaultdict(lambda: defaultdict(list))   # id(commune) -> {name: [(place, new record)]}
-        self.members = defaultdict(lambda: defaultdict(list))       # id(locality) -> {name: [record]}
+            for rid, at in com.sets_of.items() if com is not None else ():
+                self.owner[rid] = self.towns[id(com.localities[at[0]][0])]
+        self.place_of = {t.node: t for t in self.towns.values() if t.node is not None}
+        self.new_streets = defaultdict(lambda: defaultdict(list))   # id(commune) -> {name: [new record]}
+        self.members = defaultdict(lambda: defaultdict(list))       # id(locality) -> {name: [record that it did not have]}
         self.crosses = defaultdict(list)        # id(commune) -> [(new record, its name, position, names that cross it)]
-        cells = defaultdict(list)
-        for i, st in enumerate(settlements):
-            cells[(st.point[0] // 5000, st.point[1] // 5000)].append(i)
-
-        def nearest_settlement(p) -> int:
-            cx, cy = p[0] // 5000, p[1] // 5000
-            near = [(distance_m(settlements[i].point, p), i) for gx in (cx - 1, cx, cx + 1)
-                    for gy in (cy - 1, cy, cy + 1) for i in cells.get((gx, gy), ())]
-            d, i = min(near, default=(SAME_M + 1, -1))
-            return i if d <= SAME_M else -1
-
-        def enter_street(t: _Town, text: str, k: tuple, spot, numbers: set, near: list, crossing=()) -> None:
-            """The street of place ``t`` at ``spot`` with ``numbers``; ``near``: the records of
-            the name in the commune that stand on it, [(metres, name, record)]; ``crossing``:
-            the names that cross it, as ``normalize_name`` gives them."""
-            c = t.commune
-            if near:
-                _, text, r = min(near, key=lambda n: n[0])
-                have = [_numbers(x) for _, _, x in near]
-                more = numbers - set().union(*[h for h in have if h])
-                mine = _numbers(r)
-                if more and mine is not None:
-                    r.fields = [f for f in r.fields if (f.id, f.sub) != (52, 10)] \
-                        + [Field(52, 10, s.shared(house_struct(mine | more)))]
-                    s.changed[id(r)] = r
-                    if id(r) in b.size:
-                        b.size[id(r)] += 2 * len(more) + 4
-                    count["house_numbers_added"] += len(more)
-                elif more:                      # explicit ranges, which nothing here writes
-                    count["house_numbers_not_added"] += len(more)
-            else:
-                fields = [(34, 0, spot), (85, 0, 0)] + ([(52, 10, s.shared(house_struct(numbers)))] if numbers else [])
-                r = b.make(STREET, fields)
-                self.new_streets[id(c)][text].append((t, r))
-                if crossing:
-                    self.crosses[id(c)].append((r, text, spot, tuple(sorted(crossing))))
-                known[k].append((c, text, r, spot))
-                count["streets_added"] += 1
-                count["house_numbers_added"] += len(numbers)
-            place = b.native(r, r.get(34))
-            b.widen(c.record, [place])
-            if t is not c and not any(x is r for x in self.members[id(t)][text]):
-                self.members[id(t)][text].append(r)
-                b.widen(t.record, [place])
-
-        def usable(t: Optional[_Town]) -> bool:
-            if t is None:
-                count["streets_of_no_settlement"] += 1
-            elif t.commune.streets is None or not t.commune.streets.usable:
-                count["streets_of_communes_without_a_usable_list"] += 1
-            else:
-                return True
-            return False
+        self.houses, self.part_grid = _Houses(homes, self.atlas.settlements), {}
+        self.abroad = set()                     # ids of the disc's records on a street that no place of theirs has houses on
+        home = self._homes(homes)
+        self.lived = set(home) | {i for i, st in enumerate(self.atlas.settlements) if st.numbers}
         done = bytearray(len(homes.number))     # the addresses on a road of their street's name
         for st in roads.streets(homes.points) if roads is not None else ():
             parts = defaultdict(list)
             for point, k in st["numbers"]:
-                parts[homes.home[k]].append((point, homes.number[k]))
+                parts[home[k]].append((point, homes.number[k]))
                 done[k] = 1
-            if not parts:
-                xs, ys = [p[0] for p in st["points"]], [p[1] for p in st["points"]]
-                parts[nearest_settlement((sum(xs) // len(xs), sum(ys) // len(ys)))] = []
             text = disc_text(st["name"])
             plain = text.replace(",", " ").split()
             if not writable(text) or not plain or all(w in _TYPE_WORDS for w in plain):
                 count["streets_without_a_name_to_write"] += 1
                 continue
-            k = key(text)
-            for i, numbers in sorted(parts.items()):
-                t = place_of.get(i)
-                if not usable(t):
-                    continue
-                points = [p for p, _ in numbers] or st["points"]
-                middle = (sum(p[0] for p in points) // len(points), sum(p[1] for p in points) // len(points))
-                spot = _nearest_on(st["segments"], middle)[1]
-                near = [(distance_m(pos, spot), name, r) for c2, name, r, pos in known.get(k, ())
-                        if c2 is t.commune and _nearest_on(st["segments"], pos)[0] <= MATCH_M]
-                enter_street(t, text, k, spot, {n for _, n in numbers if n > 0}, near, st["crossing"])
+            if not parts:
+                parts[self._settlement_at(st["segments"])] = []
+                count["streets_without_houses"] += 1
+            theirs = [(t, parts[i]) for i in sorted(parts) for t in [self.place_of.get(i)] if self._usable(t)]
+            on = lambda p: _nearest_on(st["segments"], p)[1]
+            for t, houses, near in self._shared_out(self._street_key(text), st, theirs):
+                self._enter_street(t, text, on, houses or [(p, 0) for p in st["points"]], near, st["crossing"])
                 count["streets_of_settlements"] += 1
         # houses far from any road of their street's name: the settlement's own street of the
-        # name takes them, else they are a street on the road nearest to them
+        # name near them takes them, else they are a street on the road nearest to them
         rest = defaultdict(list)
-        for k, home in enumerate(homes.home):
-            if not done[k] and home >= 0:
-                rest[(home, homes.points.which[k])].append(k)
+        for k, i in enumerate(home):
+            if not done[k] and i != -1:
+                rest[(i, homes.points.which[k])].append(k)
         for (i, w), ks in sorted(rest.items()):
-            text = disc_text(homes.points.names[w])
-            t = place_of.get(i)
-            if not writable(text) or not usable(t):
+            text, t = disc_text(homes.points.names[w]), self.place_of.get(i)
+            if not writable(text) or not self._usable(t):
                 continue
-            k, com, xs, ys = key(text), t.commune.streets, homes.points.xs, homes.points.ys
-            mine = {id(r) for records in self.members[id(t)].values() for r in records}
-
-            theirs = {id(r) for x in t.commune.locals for records in self.members[id(x)].values() for r in records} \
-                if t is t.commune else set()
-
-            def own(r) -> bool:
-                of = [com.localities[n][0] for n in com.sets_of.get(id(r), ())]
-                if t is t.commune:              # the commune's main place: in no locality's set
-                    return not of and id(r) not in theirs
-                return id(r) in mine or any(x is t.record for x in of)
-            middle = (sum(xs[n] for n in ks) // len(ks), sum(ys[n] for n in ks) // len(ks))
-            near = [(distance_m(pos, middle), name, r) for c2, name, r, pos in known.get(k, ())
-                    if c2 is t.commune and own(r)]
-            enter_street(t, text, k, self.on_road(middle), {homes.number[n] for n in ks if homes.number[n] > 0}, near)
-            count["streets_of_houses_far_from_their_road"] += 1
-        for i, st in enumerate(settlements):    # villages whose houses have no street
-            t = place_of.get(i)
-            if not st.numbers or t is None or t.commune.streets is None or not t.commune.streets.usable:
-                continue
-            spot = t.spot or self.on_road(st.point)
-            near = [(distance_m(pos, spot), name, r) for c2, name, r, pos in known.get(key(t.name), ())
-                    if c2 is t.commune and distance_m(pos, spot) <= PLACE_M]
-            enter_street(t, t.name, key(t.name), spot, {n for _, n in st.numbers}, near)
-            count["villages_without_street_names"] += 1
+            for houses in _groups([((homes.points.xs[k], homes.points.ys[k]), homes.number[k]) for k in ks]):
+                middle = _middle(houses)
+                near = [(name, r, pos) for c, name, r, pos in self.known.get(self._street_key(text), ())
+                        if c is t.commune and self._may_use(t, r)
+                        and distance_m(pos, middle) <= (PLACE_M if id(r) in self.owner else MATCH_M)]
+                self._enter_street(t, text, self.on_road, houses, near)
+                count["streets_of_houses_far_from_their_road"] += 1
+        self._settle_the_rest()
+        self._villages(homes)
         for c in self.communes:                 # those that ``lit_update`` split pages of too
             com = c.streets
             if com is not None and com.usable and (
@@ -1128,8 +1140,247 @@ class Stage:
                     or not all(b.laid_out(lst) for lst in [com.streets] + [x for _, x in com.localities if x])):
                 self._street_lists(c)
 
+    @staticmethod
+    def _street_key(text: str) -> tuple:
+        """What a street is compared by: its name's key and the numbers in it, which
+        ``normalize_name`` leaves out in most countries."""
+        from .model_osm import normalize_name
+        return normalize_name(text), tuple(sorted(re.findall(r"\d+", text)))
+
+    def _usable(self, t: Optional[_Town]) -> bool:
+        if t is None:
+            self.count["streets_of_no_settlement"] += 1
+        elif t.commune.streets is None or not t.commune.streets.usable:
+            self.count["streets_of_communes_without_a_usable_list"] += 1
+        else:
+            return True
+        return False
+
+    # whose houses, whose streets
+    def _homes(self, homes: Homes):
+        """``homes.home`` with a place for the addresses of no settlement (-1): the place of the
+        disc called what they say that no settlement is (``place_of`` has it under a number
+        below -1), else the settlement whose houses stand around them. Those outside the
+        country's areas stay without."""
+        from array import array
+        home, places = array("i", homes.home), {}
+        for k, name in homes.unknown.items():
+            point = (homes.points.xs[k], homes.points.ys[k])
+            t = self._place_called(name, point)
+            if t is not None:
+                home[k] = places.setdefault(id(t), -2 - len(places))
+                self.place_of[home[k]] = t
+            elif any(z is not None for z in self.atlas.zones(point)):
+                home[k] = self._settlement_at([(point, point)])
+            self.count["addresses_of_a_place_of_the_disc" if t is not None else "addresses_of_the_settlement_around"
+                       if home[k] != -1 else "addresses_of_no_settlement"] += 1
+        return home
+
+    def _place_called(self, name: str, point) -> Optional[_Town]:
+        """The place of the disc of this name that no settlement is, near a point."""
+        name = self.names.get(name)
+        near = [(self._apart(t, point), k, t) for k, (t, _, _) in enumerate(name.places if name else ()) if t.node is None]
+        d, _, t = min(near, key=lambda n: n[:2], default=(math.inf, 0, None))
+        return t if d <= VILLAGE_M else None
+
+    def _settlement_at(self, segments: list) -> int:
+        """The settlement of a road without houses of its name: the one with the most houses
+        beside it; without any near, the nearest in the same area (the finest level first)."""
+        for metres in BESIDE_M:
+            beside = self.houses.beside(segments, metres)
+            if beside:
+                return min(beside, key=lambda i: (-beside[i], i))
+        points = [p for sg in segments for p in sg]
+        middle = (sum(p[0] for p in points) // len(points), sum(p[1] for p in points) // len(points))
+        zones, best = self.atlas.zones(middle), None
+        for i, st in enumerate(self.atlas.settlements):
+            level = next((k for k, z in enumerate(zones) if z is not None and st.zones[k] == z), len(zones))
+            if level < len(zones) or (abs(st.point[0] - middle[0]) < 8000 and abs(st.point[1] - middle[1]) < 8000):
+                d = distance_m(st.point, middle)
+                if (level == 0 or d <= (SAME_M if level == len(zones) else REACH_M.get(st.rank, SAME_M))) \
+                        and (best is None or (level, d) < best[0]):
+                    best = ((level, d), i)
+        return best[1] if best else -1
+
+    def _is_part(self, t: _Town) -> bool:
+        """Whether a locality is a part of its commune's town and no settlement of its own: one
+        of the disc that OpenStreetMap does not have, or where no address names it (the
+        parts of Vilnius and Kaunas have all but 62 of the cities' 9,000 street records)."""
+        return t is not t.commune and t.new is None and (t.node is None or t.node not in self.lived)
+
+    def _may_use(self, t: _Town, r, others=()) -> bool:
+        """Whether a record can stand for a street of ``t``: it is ``t``'s or nobody's yet, or
+        ``t`` is a commune's town and the record that of a part of it; not one of ``others``."""
+        o = self.owner.get(id(r))
+        return o is None or o is t or (t is o.commune and self._is_part(o) and not any(o is x for x in others))
+
+    def _shared_out(self, key: tuple, street: dict, theirs: list) -> list:
+        """[(place, its houses, [(name, record, position)])]: the records of the name that
+        stand on a street, for the places ``theirs`` = [(place, its houses)] that have it. A
+        record of the disc that none of them can use still gets the numbers near it (of the
+        place whose house is nearest): it is the same street, of another place in 2017."""
+        from .lit_update import _nearest_on
+        segments, near, others = street["segments"], defaultdict(list), defaultdict(list)
+        xs, ys = [p[0] for p in street["points"]], [p[1] for p in street["points"]]
+        x0, x1, y0, y1 = min(xs) - 3 * MATCH_M, max(xs) + 3 * MATCH_M, min(ys) - 3 * MATCH_M, max(ys) + 3 * MATCH_M
+        for c, name, r, pos in self.known.get(key, ()):
+            if not theirs or not (x0 <= pos[0] <= x1 and y0 <= pos[1] <= y1) or _nearest_on(segments, pos)[0] > MATCH_M:
+                continue
+            def off(n: int) -> tuple:           # how far a place's nearest house is; the place's number for equal ones
+                return min((distance_m(p, pos) for p, _ in theirs[n][1]), default=0.0), n
+            able = [n for n, (t, _) in enumerate(theirs) if t.commune is c and self._may_use(t, r, [x for x, _ in theirs])]
+            mine = [n for n in able if self.owner.get(id(r)) is theirs[n][0]]
+            if able:
+                near[(mine or [min(able, key=off)])[0]].append((name, r, pos))
+            else:
+                others[(id(self.owner.get(id(r), c)), min(range(len(theirs)), key=off))].append((name, r, pos))
+                self.abroad.add(id(r))
+        for (_, n), records in others.items():
+            self._add_numbers([h for h in theirs[n][1] if any(distance_m(h[0], x[2]) <= PLACE_M for x in records)], records)
+        return [(t, houses, near[n]) for n, (t, houses) in enumerate(theirs)]
+
+    # entering them
+    def _enter_street(self, t: _Town, text: str, on, houses: list, near: list, crossing=()) -> None:
+        """The street of place ``t`` with its ``houses`` [(point, number)]. ``near``: the
+        records that stand for it, [(name, record, position)]. Without one there is a new
+        record in the middle of the houses, where ``on(point)`` puts it on the road, and one
+        more for houses farther than ``PLACE_M`` from all (a street of the original has several
+        records too). ``crossing``: the names that cross it, as ``normalize_name`` has them."""
+        from .lit_update import _numbers
+        for name, r, pos in near:
+            self._take(t, name, r, pos)
+        have = set().union(*[_numbers(r) or () for _, r, _ in near])
+        near = near or [self._new_street(t, text, on(_middle(houses)), crossing)]
+        far = [h for h in houses if h[1] > 0 and h[1] not in have and min(distance_m(h[0], x[2]) for x in near) > PLACE_M]
+        near = near + [self._new_street(t, text, on(_middle(some)), crossing) for some in _groups(far)]
+        self._add_numbers(houses, near)
+
+    def _new_street(self, t: _Town, text: str, spot, crossing) -> tuple:
+        """(name, record, position) of a new record of place ``t``'s street, without numbers yet."""
+        c, r = t.commune, self.book.make(STREET, [(34, 0, spot), (85, 0, 0)])
+        self.new_streets[id(c)][text].append(r)
+        if crossing:
+            self.crosses[id(c)].append((r, text, spot, tuple(sorted(crossing))))
+        self.known[self._street_key(text)].append((c, text, r, spot))
+        self.count["streets_added"] += 1
+        self._take((self._part_at(c, spot) if t is c and text != t.name else None) or t, text, r, spot)
+        return text, r, spot
+
+    def _take(self, t: _Town, name: str, r, pos) -> None:
+        """A record that is nobody's is ``t``'s from now on; the boxes hold it."""
+        if self.owner.setdefault(id(r), t) is t and t is not t.commune:
+            com = t.commune.streets
+            if not com.sets_of.get(id(r)) and not any(x is r for x in self.members[id(t)][name]):
+                self.members[id(t)][name].append(r)
+            self.book.widen(t.record, [pos])
+        self.book.widen(t.commune.record, [pos])
+
+    def _add_numbers(self, houses: list, near: list) -> None:
+        """The numbers of ``houses`` that none of the records ``near`` has, each to the record
+        nearest to its house."""
+        from .lit_update import _numbers
+        have = {id(r): _numbers(r) for _, r, _ in near}
+        known, more = set().union(*[h for h in have.values() if h]), defaultdict(set)
+        for point, n in houses:
+            if n > 0 and n not in known:
+                more[id(min(near, key=lambda x: distance_m(x[2], point))[1])].add(n)
+        for _, r, _ in near:
+            new = more.pop(id(r), None)
+            if not new:
+                continue
+            if have[id(r)] is None:             # explicit ranges, which nothing here writes
+                self.count["house_numbers_not_added"] += len(new)
+                continue
+            r.fields = [f for f in r.fields if (f.id, f.sub) != (52, 10)] \
+                + [Field(52, 10, self.s.shared(house_struct(have[id(r)] | new)))]
+            self.s.changed[id(r)] = r
+            if id(r) in self.book.size:
+                self.book.size[id(r)] += 2 * len(new) + 4
+            self.count["house_numbers_added"] += len(new)
+
+    def _part_at(self, c: _Town, spot) -> Optional[_Town]:
+        """The part of a city that a new street of it lies in: that of the disc's street
+        record nearest to it, as in ``lit_update`` (None: the city has no parts)."""
+        if c.node is None or not any(self._is_part(t) for t in c.locals):
+            return None
+        grid = self.part_grid.get(id(c))
+        if grid is None:
+            from .lit_update import _RecordGrid
+            grid = self.part_grid[id(c)] = _RecordGrid()
+            for _, _, _, records in c.streets.names:
+                for r in records:
+                    grid.add(self.book.native(r, r.get(34)), c, r)
+        near = grid.nearest([spot], spot)
+        o = self.owner.get(id(near[2])) if near else None
+        return o if o is not None and o is not c and self._is_part(o) else None
+
+    def _settle_the_rest(self) -> None:
+        """The disc's street records that no locality has and no house names, in the set of the
+        settlement they stand in: a street renamed since 2017, ``MOZURU KAIMAS`` in Mozurai.
+        Not one that the disc's own set of the name has under its commune's name, unless
+        houses of another settlement stand around it."""
+        for c in self.communes:
+            com = c.streets
+            if com is None or not com.usable:
+                continue
+            for text, _, item, records in com.names:
+                told = None                     # what the disc's set of the name has under the commune's
+                for r in records:
+                    if id(r) in self.owner or id(r) in self.abroad:
+                        continue
+                    pos = self.book.native(r, r.get(34))
+                    beside = self.houses.beside([(pos, pos)], BESIDE_M[0])
+                    ours = {i: n for i, n in beside.items() if i in self.place_of and self.place_of[i].commune is c}
+                    if ours:
+                        t = self.place_of[min(ours, key=lambda i: (-ours[i], i))]
+                    else:
+                        if told is None:
+                            lst = self._set_at(item[-1].value)
+                            told = [id(x) for name, it, _ in (self._entries(lst) if lst is not None else ()) if name in c.texts
+                                    for x in com._records(it[-1].value)]
+                        t = None if beside or id(r) in told else self.place_of.get(self._settlement_at([(pos, pos)]))
+                        if t is None or t.commune is not c:
+                            continue
+                    self._take(t, text, r, pos)
+                    self.count["street_records_of_the_disc_settled"] += t is not c
+
+    def _villages(self, homes: Homes) -> None:
+        """The villages whose houses have no street: a street named like the village, and what
+        the disc calls the village's road (``MOZURU KAIMAS``), both with all the numbers."""
+        from .latin import current_style
+        from .lithuanian import is_village_road
+        numbers, points = defaultdict(list), {}
+        for i, st in enumerate(self.atlas.settlements):
+            t = self.place_of.get(i)
+            if st.numbers and t is not None and t.commune.streets is not None and t.commune.streets.usable:
+                numbers[id(t)] += st.numbers
+                points[id(t)] = (t, st.point)
+        for point, name, found in homes.lone:   # a place of the disc that no settlement is
+            t = self._place_called(name, point)
+            if t is not None and t.commune.streets is not None and t.commune.streets.usable:
+                numbers[id(t)] += [(point, n) for n in found]
+                points.setdefault(id(t), (t, point))
+        roads = defaultdict(list)               # id(place) -> the records of what the disc calls its road
+        if current_style() == "lt":
+            for near in self.known.values():
+                for c, name, r, pos in near:
+                    t = self.owner.get(id(r))
+                    if t is not None and id(t) in numbers and is_village_road(name, t.name):
+                        roads[id(t)].append((name, r, pos))
+        for key, (t, point) in points.items():
+            spot = t.spot or self.on_road(point)
+            near = [(name, r, pos) for c, name, r, pos in self.known.get(self._street_key(t.name), ())
+                    if c is t.commune and distance_m(pos, spot) <= PLACE_M and self._may_use(t, r)]
+            self._enter_street(t, t.name, self.on_road, numbers[key], near or [self._new_street(t, t.name, spot, ())])
+            self.count["villages_without_street_names"] += 1
+            if roads.get(key):
+                self._add_numbers(numbers[key], roads[key])
+                self.count["village_roads_of_the_disc"] += 1
+
+    # -- the lists of a commune's streets --
     def _group(self, records: list, groups: list) -> _To:
-        """A reference to one record, or to a new group (type 6) of several."""
+        """A reference to one record, or to a new group (type 6) that names several: what a
+        set's entry leads to."""
         if len(records) == 1:
             return _To(records[0])
         g = self.book.make(GROUP, [(69, 0, len(records))], [[(87, 0, _To(r))] for r in records])
@@ -1152,77 +1403,171 @@ class Stage:
     def _street_lists(self, c: _Town) -> None:
         """A commune's street list with the new names, the sets of the names that stand for
         streets of several places, the new records among the old ones, and the street sets
-        of its localities."""
-        b, s, new, com = self.book, self.s, self.new_streets.get(id(c), {}), c.streets
-        local = [self.towns[id(loc)] for loc, _ in com.localities]
-        items, records_of, sets, leads, groups = {}, {}, {}, {}, []
+        of its localities. As in the original:
+
+        * a name's set has an entry for every locality with a street of the name, and what
+          stands there under the commune's name is in no locality's set (the driver picks the
+          place there: V19's Lithuania has 1,110 of 1,110 localities in such sets);
+        * a name with several records in one place leads to a group **in front of** its
+          records, never to one that names them (0 of 7.2 million names of 29 countries):
+          only the entries of sets lead to those."""
+        b, s, com, new = self.book, self.s, c.streets, self.new_streets.get(id(c), {})
+        lo, hi = self.part[id(c)]               # its list and the sets of the names; its street records follow
+        end = hi
+        while end < len(b.run) and b.run[end].type in (STREET, GROUP):
+            end += 1
+        items, old, sets, leads, first, groups = {}, {}, {}, {}, {}, []
         for text, _, item, records in com.names:
-            items[text], records_of[text] = item, records
+            items[text], old[text] = item, records
             lst = self._set_at(item[-1].value)
             if lst is not None:                 # name -> the records of its set
                 sets[text] = b.list_records(lst)
             elif s.inside(item[-1].value):
-                leads[text], _ = s.hit(item[-1].value)
-        for text, added in new.items():
-            who = defaultdict(list)             # name of a place in the town list -> its records of the street
-            for t, r in added:
-                who[t.name].append(r)
-            item = items.get(text)
-            if item is None:
-                item = items[text] = self._item(None)
-                if len(who) == 1:
-                    item[-1].value = self._group(next(iter(who.values())), groups)
-                    continue
-            lst, entries = self._set_at(item[-1].value), []
-            if lst is not None:                 # the set the name has
-                for name, it, member in self._entries(lst):
-                    if name in who:
-                        it[-1].value = self._group(com._records(it[-1].value) + who.pop(name), groups)
-                    entries.append((name, it, member))
-            elif text in records_of:            # it led to one street, or to a group
-                was, old = item[-1].value, defaultdict(list)
-                for r in records_of[text]:
-                    for name in sorted({local[k].name for k in com.sets_of.get(id(r), ())} or {c.name}):
-                        old[name].append(r)
-                if len(old) == 1 and set(who) == set(old):
-                    item[-1].value = self._group(records_of[text] + next(iter(who.values())), groups)
-                    continue
-                for name, records in old.items():
-                    more = who.pop(name, [])
-                    target = was if len(old) == 1 and not more else self._group(records + more, groups)
-                    entries.append((name, [Field(60, 0, target)], self._member(name)))
-            entries += [(name, [Field(60, 0, self._group(records, groups))], self._member(name))
-                        for name, records in who.items()]
-            sets[text] = b.relist(SET, _To(None, item), self._sorted(entries), lst)
-            item[-1].value = _To(sets[text][0])
-            self.count["names_of_streets_in_several_places"] += 1
+                leads[text] = s.hit(item[-1].value)[0]
+            at = [r for r in [leads.get(text)] + records if r is not None and hi <= b.at.get(id(r), -1) < end
+                  and id(r) not in s.group_members]
+            if at:                              # where its records start
+                first[text] = min(at, key=lambda r: b.at[id(r)])
+        given = {id(r) for t in c.locals for records in self.members.get(id(t), {}).values() for r in records}
+        heads = {}                              # name -> the new group in front of its new records
+        self.front, self.behind = {}, defaultdict(list)     # id(old record) -> a new group in front of it, new records behind
+        self.longer = {}                        # id(group of the disc) -> (it, new records behind its own)
+        self.runs = {}                          # ids of the records of a name's group -> the group
+        for text in dict.fromkeys(list(new) + [x for x in old if any(id(r) in given for r in old[x])]):
+            of, added = defaultdict(list), new.get(text, [])        # name of a place -> its records
+            for r in old.get(text, []) + added:
+                of[(self.owner.get(id(r)) or c).name].append(r)
+            if text not in sets and not added:  # one place, or a street of the disc through several
+                continue
+            if text not in items:
+                items[text] = self._item(None)
+            item, lead, lst = items[text], None, None
+            if len(of) == 1 and text not in old:
+                if len(added) > 1:
+                    heads[text] = self._in_front_of(added)
+                item[-1].value = _To(heads.get(text, added[0]))
+                continue
+            if text in sets:
+                lst = self._set_at(item[-1].value)
+                told = [name for name, _, _ in self._entries(lst)]
+                if len(of) == 1 and all(name in c.texts or name in of for name in told):
+                    lead = self._in_a_row(None, old[text], added)       # the old set stays, and nothing leads to it
+            elif len(of) == 1:
+                lead = self._in_a_row(leads.get(text), old[text], added)
+            if lead is not None:
+                item[-1].value = _To(lead)
+                continue
+            entries = self._set_entries(c, lst, of, groups)
+            if entries is not None:
+                sets[text] = b.relist(SET, _To(None, item), self._sorted(entries), lst)
+                item[-1].value = _To(sets[text][0])
+                self.count["names_of_streets_in_several_places"] += 1
+                self.count["sets_of_one_place"] += len(entries) == 1
         # the list, the sets of its names and the new groups, in place of the old ones
         entries = self._sorted([(text, item, None) for text, item in items.items()])
         records = b.relist(PAGE, _To(c.record), entries, com.streets)
         for text, _, _ in entries:
             records += sets.get(text, [])
         self._written(c, records, groups, entries[-1][1])
-        lo, hi = self.part[id(c)]
         b.replace(b.run[lo:hi], records + groups)
-        # the new street records: each in front of the record that the next name leads to
-        end = hi
-        while end < len(b.run) and b.run[end].type in (STREET, GROUP):
-            end += 1
-        anchor, ahead = None, defaultdict(list)
+        # the new street records: each in front of the records of the next name
+        placed, anchor, ahead = {id(r) for rs in self.behind.values() for r in rs}, None, defaultdict(list)
         for text, _, _ in reversed(entries):
-            ahead[id(anchor) if anchor is not None else None] += [r for _, r in reversed(new.get(text, ()))]
-            r = leads.get(text)
-            if r is not None and hi <= b.at.get(id(r), -1) < end and id(r) not in s.group_members:
-                anchor = r
+            mine = ([heads[text]] if text in heads else []) + [r for r in new.get(text, ()) if id(r) not in placed]
+            ahead[id(anchor) if anchor is not None else None] += reversed(mine)
+            anchor = first.get(text, anchor)
         for r in b.run[hi:end]:
             if ahead.get(id(r)):
                 b.before[id(r)] += reversed(ahead[id(r)])
+            if id(r) in self.front:
+                b.before[id(r)].append(self.front[id(r)])
+            if id(r) in self.behind:
+                b.after[id(r)] += self.behind[id(r)]
         if ahead.get(None):
             b.after[id(b.run[end - 1] if end > hi else (records + groups)[-1])] += reversed(ahead[None])
         for t in c.locals:
             self._street_set(c, t, items)
-        self._crossings(c, {text: records + [r for _, r in new.get(text, ())] for text, records in records_of.items()},
+        for g, more in self.longer.values():
+            b.set(g, 69, 0, g.get(69) + len(more))
+            s.changed[id(g)] = g
+        self._crossings(c, {text: rs + new.get(text, []) for text, rs in old.items()},
                         new, items, {id(item): k for k, (_, item, _) in enumerate(entries)})
+
+    def _in_front_of(self, records: list) -> Record:
+        """A new group for records that stand one after the other behind it."""
+        g = self.book.make(GROUP, [(69, 0, len(records)), (87, 0, _To(records[0]))])
+        self.runs[frozenset(map(id, records))] = g
+        return g
+
+    def _in_a_row(self, lead, old: list, added: list):
+        """What a name leads to whose records are all one place's: its one record, or the group
+        in front of the ``old`` ones, which the ``added`` ones follow. ``lead``: the disc's
+        record or group that the name led to. None: the old ones do not stand in a row."""
+        b, s = self.book, self.s
+        if lead is not None and lead.type == GROUP and not lead.items:
+            last = s.following(lead, lead.get(69))[-1]
+            self.longer.setdefault(id(lead), (lead, []))[1].extend(added)       # counted once the sets are read
+            self.runs[frozenset(map(id, old + added))] = lead
+            self.behind[id(last)] += added
+            return lead
+        row = sorted(old, key=lambda r: b.at.get(id(r), -1))
+        at = b.at.get(id(row[0]), -1) if row else -1
+        if at < 0 or any(b.at.get(id(r)) != at + k or id(r) in s.group_members for k, r in enumerate(row)):
+            return None
+        g = self.front.get(id(row[0]))
+        if len(row + added) == 1:
+            return row[0]
+        if g is None:
+            g = self.front[id(row[0])] = self._in_front_of(row + added)
+        else:                                   # another name of the same street has it
+            b.set(g, 69, 0, g.get(69) + len(added))
+        self.behind[id(row[-1])] += added
+        return g
+
+    def _set_entries(self, c: _Town, lst: PagedList, of: dict, groups: list) -> Optional[list]:
+        """The entries of a name's set with the records ``of`` the places; None: as they were.
+        What the set has under other names (postcodes) stays."""
+        com, one = c.streets, {x: t.name for t in [c] + c.locals for x in t.texts}      # a place of several names is one
+        was = [(one.get(name, name), name, it, member) for name, it, member in (self._entries(lst) if lst is not None else ())]
+        has, want = defaultdict(list), {}
+        for name, _, it, _ in was:
+            has[name] += com._records(it[-1].value)
+        for name, records in of.items():        # what a place has and its entry lacks
+            if name == c.name and lst is not None:      # (not what the set tells by a postcode alone, and no settlement has)
+                records = [r for r in records if id(r) in self.owner]
+            more = [r for r in records if not any(r is x for x in has.get(name, ()))]
+            if more:
+                want[name] = more
+        left = [r for r in has.get(c.name, ()) if self.owner.get(id(r), c).name != c.name]
+        if not want and not left:
+            return None
+        out, gone = [], []
+        for name, text, it, member in was:
+            if name == c.name and left:         # records of the main place that are a locality's now
+                stay = [r for r in has[name] if not any(r is x for x in left)] + want.pop(name, [])
+                if stay:
+                    it[-1].value = self._group(stay, groups)
+                else:                           # the entry is that of such a locality, or part of it
+                    to = next((self.owner[id(r)].name for r in left if self.owner[id(r)].name not in has), None)
+                    if to is None:
+                        self.count["entries_of_the_main_place_merged"] += 1
+                        gone.append(it)
+                        continue
+                    name = text = to
+                    member = self._member(to)
+                    it[-1].value = self._group(want.pop(to), groups)
+                    has[to] = []
+            elif name in want:
+                it[-1].value = self._group(com._records(it[-1].value) + want.pop(name), groups)
+            out.append((text, it, member))
+        out += [(name, [Field(60, 0, self._group(records, groups))], self._member(name)) for name, records in want.items()]
+        if gone:
+            into = next(it for name, it, _ in out if one.get(name) == self.owner[id(left[0])].name)
+            for page in lst.pages:
+                for k, it in enumerate(page.items):
+                    if it is gone[0]:
+                        self.book.merge(page, k, into)
+        return out
 
     def _crossings(self, c: _Town, records_of: dict, new: dict, items: dict, order: dict) -> None:
         """The crossing streets of a commune's new records, both ways: names of its list that
@@ -1232,7 +1577,7 @@ class Stage:
             return
         by_key = defaultdict(list)              # name as the roads have it -> [(name, record, position)]
         for text in items:
-            for r in records_of.get(text) or [r for _, r in new.get(text, ())]:
+            for r in records_of.get(text) or new.get(text, ()):
                 by_key[normalize_name(text)].append((text, r, self.book.native(r, r.get(34))))
 
         def put(r, item) -> None:
@@ -1273,7 +1618,11 @@ class Stage:
         """A locality's street set (54.7) with the streets of ``members``."""
         b, com, groups, new = self.book, c.streets, [], self.members.get(id(t), {})
         lst = next((x for loc, x in com.localities if loc is t.record), None)
-        if not new and (lst is None or b.laid_out(lst)):
+        # a group of the disc that this set leads to and that got records of a namesake in the commune
+        shared = [it for _, it, _ in (self._entries(lst) if lst is not None and self.longer else ())
+                  for g, more in [self.longer.get(id(self.s.hit(it[-1].value)[0]), (None, ()))]
+                  if any(self.owner.get(id(r)) is not t for r in more)]
+        if not new and not shared and (lst is None or b.laid_out(lst)):
             return
         if lst is None and t.record.get(54, 7) is not None:
             self.count["street_sets_not_usable"] += 1
@@ -1281,22 +1630,27 @@ class Stage:
         entries = self._entries(lst) if lst is not None else []
         have, sets = {e[0]: e[1] for e in entries}, {}
         for name, it, _ in entries:
-            of = self._set_at(it[-1].value)
+            of = self._set_at(it[-1].value)     # streets of one name in one locality, told apart by postcodes
             if of is not None:
                 sets[name] = b.list_records(of)
+            elif any(it is x for x in shared) and name not in new:
+                it[-1].value = self._group(com._records(it[-1].value), groups)
         for text, records in new.items():
             it = have.get(text)
             if it is None:
-                entries.append((text, [Field(60, 0, self._group(records, groups))], _To(None, items[text])))
+                entries.append((text, [Field(60, 0, self._target(records, groups))], _To(None, items[text])))
+            elif text in sets:                  # beside them an entry of the locality's own name, as PADAINUPYS has in V19
+                of = self._set_at(it[-1].value)
+                inner = self._entries(of)
+                mine = next((e[1] for e in inner if e[0] in t.texts), None)
+                if mine is None:
+                    inner.append((t.name, [Field(60, 0, self._group(records, groups))], self._member(t.name)))
+                else:
+                    mine[-1].value = self._group(com._records(mine[-1].value) + records, groups)
+                sets[text] = b.relist(SET, of.head.get(102), self._sorted(inner), of)
+                it[-1].value = _To(sets[text][0])
             else:
-                old = com._records(it[-1].value)
-                more = [r for r in records if not any(r is x for x in old)]
-                if not more:
-                    continue
-                if text in sets:
-                    self.count["streets_not_added_to_a_set_in_a_set"] += len(more)
-                    continue
-                it[-1].value = self._group(old + more, groups)
+                it[-1].value = self._target(com._records(it[-1].value) + records, groups)
             self.count["streets_put_in_sets"] += 1
         entries = self._sorted(entries)
         records = b.relist(SET, _To(t.record), entries, lst)
@@ -1311,6 +1665,12 @@ class Stage:
             t.new = records + groups + t.new
         else:
             b.after[id(t.record)] += records + groups
+
+    def _target(self, records: list, groups: list) -> _To:
+        """What a locality's street leads to: where a name's own group has the same records, to
+        that group, as in the original; else ``_group``."""
+        g = self.runs.get(frozenset(map(id, records)))
+        return _To(g) if g is not None else self._group(records, groups)
 
     def centres(self) -> None:
         """The centres of the new places in their communes' lists (54.6)."""
@@ -1414,17 +1774,60 @@ class Stage:
         return self.s.finish()
 
 
-def check_places(lit, first: int, last: int, atlas: Atlas) -> dict:
+def street_faults(s: Session, found: list, called: dict) -> list:
+    """[(what, record)] where a country's streets break the rules that the original's follow
+    (V19's Lithuania, Latvia, Luxembourg and Slovakia without exception; Estonia has 4 and
+    Slovenia 88 records in two sets):
+
+    * a street record is in one locality's set at most;
+    * where a street name leads to a set of places, a record that a locality has stands
+      there under the locality's name, and not under the commune's;
+    * a street name never leads to a group with items.
+
+    ``found``: the country's communes (``lit_update.communes``), ``called``: {id(place): its names}."""
+    out = []
+    for c in found:
+        if not c.usable:
+            continue
+        town = called.get(id(c.record), ())
+        whose = {rid: called.get(id(c.localities[at[0]][0]), ()) for rid, at in c.sets_of.items() if at}
+        for _, _, item, records in c.names:
+            for r in records:
+                if len(c.sets_of.get(id(r), ())) > 1:
+                    out.append(("a street record in the sets of two localities", r))
+            head = s.hit(item[-1].value)[0] if s.inside(item[-1].value) else None
+            if head is None or head.type not in (GROUP, SET, INDEX):
+                continue
+            if head.type == GROUP:
+                if head.items:
+                    out.append(("a street name that leads to a group with items", head))
+                continue
+            under = defaultdict(set)            # id(record) -> the names it stands under
+            lst = PagedList(s, item[-1].value)
+            for text, _, it in lst.entries():
+                for r in c._records(it[-1].value):
+                    under[id(r)].add(text)
+            for r in records:
+                names = whose.get(id(r))
+                if names is not None and not under[id(r)] & set(names):
+                    out.append(("a locality's street that the set of its name does not have there", r))
+                elif names is not None and under[id(r)] & set(town) - set(names):
+                    out.append(("a locality's street under the commune's name", r))
+    return out
+
+
+def check_places(lit, first: int, last: int, atlas: Atlas, faults: int = 0) -> dict:
     """Read a result back: every list of the country's places, centres and streets is laid
     out by ``layout`` and in order without a name twice; a place's record names the item of
     the town list, or of the list of its name, that leads to it; a commune's localities
     are a ring in the order of their names, each inside the commune's box and with its
-    centre in the commune's list, and field 522 is the last entry of their records; every
-    settlement is found by its name. Raises ``LitError``; returns counts."""
+    centre in the commune's list, and field 522 is the last entry of their records; the
+    streets of the localities follow ``street_faults``, but for as many ``faults`` as the
+    original has; every settlement is found by its name. Raises ``LitError``; returns counts."""
     from .lit_update import choose_collation, communes
     b = Book(lit, first, last)
-    s, count = b.s, Counter()
-    choose_collation(s, communes(s))
+    s, count, found = b.s, Counter(), communes(b.s)
+    choose_collation(s, found)
     country = b.run[0]
 
     def need(ok: bool, what: str, r) -> None:
@@ -1449,18 +1852,27 @@ def check_places(lit, first: int, last: int, atlas: Atlas) -> dict:
         r, _ = s.hit(item[-1].value)
         page = s.hit(Ref(*b.home[id(country)]))[0]
         if r.type == TOWN:
-            found = [(item, r)]
+            these = [(item, r)]
         else:
             holder = next(p for p in PagedList(s, item[-1].value).pages[:1])
             top = s.hit(holder.get(102))[0] if holder.get(56) == 0 else holder
             need(s.hit(top.get(102))[1] is item, "the list of a name does not belong to it", top)
-            found = [(it, s.hit(it[-1].value)[0]) for _, it in read_list(item[-1].value, s.hit(top.get(102)))]
-        for it, r in found:
+            these = [(it, s.hit(it[-1].value)[0]) for _, it in read_list(item[-1].value, s.hit(top.get(102)))]
+        for it, r in these:
             need(r.type == TOWN, "a name of the town list leads to no place", page)
             names[text].append(r)
             item_of[id(it)] = r
             places[id(r)] = text
     count["town_names"], count["places"] = len(names), len(places)
+    called = defaultdict(set)
+    for text, towns in names.items():
+        for r in towns:
+            called[id(r)].add(text)
+    broken = street_faults(s, found, called)
+    count["street_faults"] = len(broken)
+    if len(broken) > faults:
+        need(False, "%d of the original's rules for streets are broken, the first by %s"
+             % (len(broken), broken[0][0]), broken[0][1])
     grid = lambda r: 1 << s.blocks[s.where[id(r)]].shift
 
     def box(r) -> tuple:
@@ -1568,6 +1980,7 @@ def enter(lit, first: int, last: int, settled: tuple, incoming: dict, roads: tup
     stage.families()
     new, remap = stage.finish()
     count.update({k: stage.s.moved[k] for k in ("blocks_relieved", "token_codes_freed")})
+    faults = stage.faults
     for t in stage.towns.values():
         if t.node is not None:
             atlas.settlements[t.node].spot = t.spot
@@ -1580,7 +1993,7 @@ def enter(lit, first: int, last: int, settled: tuple, incoming: dict, roads: tup
     stats["check"] = check_update(there, first, last, new, remap)
     last = trim(base, first, last, moved, new)      # the empty blocks at the end of the file
     there = Patched(base, moved)
-    stats["places"] = check_places(Patched(there, new), first, last, atlas)
+    stats["places"] = check_places(Patched(there, new), first, last, atlas, faults)
     stats["blocks"] = [first, last]
     stats["country_bytes"] = sum(size for _, size in Patched(there, new).blocks()[first:last + 1])
     stats["largest_block"] = max(len(d) for b, d in new.items())

@@ -69,6 +69,18 @@ class LithuanianTests(unittest.TestCase):
             self.assertEqual(disc_text('Klubas „2 Taktai“'), "KLUBAS 2 TAKTAI")
             self.assertFalse(writable(disc_text("„–“")))
 
+    def test_what_the_disc_calls_a_village_s_road(self):
+        """Nearly all 1,814 records of V19 are the genitive of a village beside them and KAIMAS."""
+        for village, text in (("MOZURAI", "MOZURU KAIMAS"), ("PUPIAI", "PUPIU KAIMAS"), ("BONKISKE", "BONKISKES KAIMAS"),
+                              ("EGLINISKIS", "EGLINISKIO KAIMAS"), ("ELIZAVA", "ELIZAVOS VIENSEDIS"), ("GOJUS", "GOJAUS KAIMAS"),
+                              ("BUDVIETIS", "BUDVIECIO KAIMAS"), ("PABUDYS", "PABUDZIO KAIMAS"), ("PAGOJYS", "PAGOJO KAIMAS"),
+                              ("BUNDZISKES", "BUNDZISKIU KAIMAS"), ("ANTAKALNIS II", "ANTAKALNIO II KAIMAS")):
+            self.assertTrue(lithuanian.is_village_road(text, village), text)
+        for village, text in (("MOZURAI", "MOZURU GATVE"), ("MOZURAI", "MOZURAI"), ("MOZURAI", "PUPIU KAIMAS"),
+                              ("ANTAKALNIS II", "ANTAKALNIO KAIMAS"), ("ANTAKALNIS II", "ANTAKALNIO I KAIMAS"),
+                              ("ANTAKALNIS", "ANTAKALNIO II KAIMAS"), ("PUPAI", "PUPIU KAIMAS"), ("", "KAIMAS")):
+            self.assertFalse(lithuanian.is_village_road(text, village), (village, text))
+
     def test_every_other_country_keeps_its_rule(self):
         names = [n for pair in PAIRS for n in pair] + [
             "17. listopadu", "Náměstí 28. října", "U 1. baterie", "Rue de l'Abbaye", "ABBAYE, RUE DE L", "Av. J.-F. Kennedy",
