@@ -702,7 +702,7 @@ def _beside_parts(path: str, cut: Optional[str], extracts: str):
 # any of them makes their cached results stale (stage_key)
 STAGE_MODULES = ("osm_country", "lit", "lit_update", "lit_places", "lit_move", "lit_country", "lit_writer",
                  "lit_records",
-                 "lit_build", "lit_street", "gdb", "gdb_country", "gdb_areas", "gdb_writer", "gdb_generate",
+                 "lit_build", "lit_street", "gdb", "gdb_country", "gdb_areas", "gdb_places", "gdb_writer", "gdb_generate",
                  "latin", "lithuanian", "street_names", "osm_house_numbers", "model_osm", "osm_pbf", "osm_cut",
                  "osm_tile")
 
@@ -866,8 +866,9 @@ def _map_and_entry(disc, report: dict, progress=None, include=roads, extracts: s
     of a ``build_routing`` report: the map's road layers 0-4 of all the countries' area
     (with the roads the tiles leave out and the map draws, from each extract once; with
     ``built_up``, the built-up areas OSM's residential land use adds on layers 0 and 1,
-    docs/AREAS.md) and each country's streets, house numbers and crossings in
-    destination entry. ``report["entry"]``: {code: counts}.
+    docs/AREAS.md; with the names of the settlements entered, ``gdb_places``) and each
+    country's streets, house numbers and crossings in destination entry.
+    ``report["entry"]``: {code: counts}.
 
     ``cache``, ``key``: the build cache and ``stage_key`` of the routing result; each of
     the two stages is kept there (``entry-KEY``, ``map-KEY``), so a restart after a
@@ -888,7 +889,7 @@ def _map_and_entry(disc, report: dict, progress=None, include=roads, extracts: s
         return cache is not None and os.path.exists(os.path.join(cache, "%s-%s.pkl" % (stage, key)))
     for stage in ("entry", "map"):
         P.plan(progress, stage, 0.0 if is_cached(stage) else mb, mb if is_cached(stage) else 0.0)
-    (blocks, entry, left), from_cache = _stage_cached(cache, "entry-%s" % key, lambda: _entry(
+    (blocks, entry, left, places), from_cache = _stage_cached(cache, "entry-%s" % key, lambda: _entry(
         disc, report, progress, taken, extracts, cut, workers))
     report["entry"] = entry
     if from_cache:
@@ -927,7 +928,7 @@ def _map_and_entry(disc, report: dict, progress=None, include=roads, extracts: s
                     land += land_use_extract(extract_file(path, extracts))
             tiles = gdb_for_tiles(GdbFile.from_disc(disc), report, None, say if progress else None, include,
                                   left_out=left, land_use=land if built_up else None, workers=workers,
-                                  part=(lambda share: say(float(share))) if progress else None)
+                                  part=(lambda share: say(float(share))) if progress else None, places=places)
             return tiles, report.get("map")
         # in a process of its own: all the roads as the map's lines, layer by layer (8 GB
         # on Benelux), go back when it ends and never stay under the disc's assembly
@@ -950,8 +951,9 @@ def _counts_only(entry: dict) -> dict:
 
 def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str] = None, workers: int = 1) -> tuple:
     """Destination entry of ``map_and_entry``: (LIT blocks, {code: counts}, the road
-    segments the tiles leave out and the map draws). ``workers``: processes that decode
-    and encode a country's blocks (``lit_update.WORKERS``)."""
+    segments the tiles leave out and the map draws, the settlements entered as
+    ``gdb_places.choose`` has them). ``workers``: processes that decode and encode a
+    country's blocks (``lit_update.WORKERS``)."""
     from .lit import LitFile
     from .lit_country import default_index_cache, incoming_index
     from .lit_update import Patched, lit_for_tiles
@@ -970,7 +972,7 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
                               progress=lambda done, total: P.update(progress, "index", done, total))
     P.finish(progress, "index")
     from .memory import apart
-    left, done, blocks, entry = [], set(), {}, {}
+    left, done, blocks, entry, places = [], set(), {}, {}, []
     P.start(progress, "entry", len(report["country_tiles"]))
     countries = len(report["country_tiles"])
     for at, (code, tiles) in enumerate(report["country_tiles"].items()):
@@ -991,7 +993,8 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
             # countries (neighbours, shared indexes) carry both updates (Benelux: 10 or more)
             new = lit_for_tiles(Patched(lit, dict(blocks)) if blocks else lit, code, own, None, incoming, points=points,
                                 tell=say, settled=settled)
-            return segments, new, own["entry"], incoming
+            named = [(st.name, st.spot or st.point, st.rank, st.people) for st in settled[0].settlements] if settled else []
+            return segments, named, new, own["entry"], incoming
 
         def told(done, at=at):
             # the named road pieces done, of all, and the pass (0, or 1 and more for a country
@@ -1002,8 +1005,9 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
         # in a process of its own: a country's addresses and its streets as destination
         # entry works on them (GBs) go back when it ends; the index comes back as the
         # country left it (a country that moves to new blocks renumbers it)
-        segments, new, entry[code], incoming = apart(one, told)
+        segments, named, new, entry[code], incoming = apart(one, told)
         left += segments
+        places += named
         done.update(new_paths)
         del segments
         blocks.update(new)
@@ -1012,7 +1016,7 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
         P.update(progress, "entry", at + 1, countries, "destination entry %s: %s"
                  % (code, _counts_only(entry[code])))
     P.finish(progress, "entry")
-    return blocks, entry, left
+    return blocks, entry, left, places
 
 
 def build(disc, codes, keep_regions=None, report: Optional[dict] = None, progress=None, workers: int = WORKERS,

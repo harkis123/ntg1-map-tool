@@ -151,6 +151,7 @@ class Settlement:
     zones: tuple = ()           # the areas it lies in, by ``Atlas.levels`` (None: in none)
     codes: Counter = field(default_factory=Counter)     # postcode -> its addresses
     numbers: list = field(default_factory=list)         # [(point, number)] of its addresses without a street
+    spot: Optional[tuple] = None    # where destination entry has it (``enter``), for its name on the map (``gdb_places``)
 
 
 class Atlas:
@@ -1567,6 +1568,9 @@ def enter(lit, first: int, last: int, settled: tuple, incoming: dict, roads: tup
     stage.families()
     new, remap = stage.finish()
     count.update({k: stage.s.moved[k] for k in ("blocks_relieved", "token_codes_freed")})
+    for t in stage.towns.values():
+        if t.node is not None:
+            atlas.settlements[t.node].spot = t.spot
     del stage
     sources = set()
     for b in remap:

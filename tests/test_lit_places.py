@@ -227,6 +227,8 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(stats["places"]["settlements_found"], 5)
         self.assertEqual(stats["places"]["settlements_within_100_m"], 5)
         self.assertEqual(stats["places"]["places"], 834 + 4)
+        spots = [here.spot if st is items[3] else st.point for st in items]      # for the names on the map
+        self.assertEqual([st.spot for st in items], spots)
         after = lu.Patched(self.lit, blocks)
         self.assertEqual(lu.country_blocks(after, "LV"), (a, z))
         s = lu.Session(after, a, z)

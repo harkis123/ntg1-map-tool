@@ -669,6 +669,8 @@ codes, or empty, overrides it). Only what the original has is written:
   village without street names are a street record named like the village
   (`BIJUNAI` in V19). A name that stood for a street elsewhere in the
   commune gets a set of places. Every list is laid out again by the rule.
+- **On the map** the settlements get their names, too, where destination entry
+  has them (`gdb_places`; [GDB-LIT.md](GDB-LIT.md), "Settlements").
 - **Blocks**: the records are one run again, cut into blocks of up to 41 KB
   (`Book.pack`) with empty blocks appended at the end of the file.
 
