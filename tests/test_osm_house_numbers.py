@@ -64,11 +64,26 @@ class AddressTests(unittest.TestCase):
 
 class RuleTests(unittest.TestCase):
     def test_runs(self):
-        self.assertEqual(ohn.runs({1, 3, 5, 9, 10}),
-                         [NumberRange(1, 5, 2), NumberRange(9, 9), NumberRange(10, 10)])
+        self.assertEqual(ohn.runs({1, 3, 5, 9, 10}), [NumberRange(1, 10, 1)])
+        self.assertEqual(ohn.runs({1, 3, 5, 9, 10}, {2, 7}), [NumberRange(1, 5, 2), NumberRange(9, 9), NumberRange(10, 10)])
+        self.assertEqual(ohn.runs({1, 3, 5, 9}, {2, 4, 6, 8}), [NumberRange(1, 9, 2)])                  # 7 is no house
+        self.assertEqual(ohn.runs(range(43, 88), {42, 88}), [NumberRange(43, 87, 1)])
+        self.assertEqual(ohn.runs({4, 24, 46}), [NumberRange(4, 24, 2), NumberRange(46, 46)])           # GAP
+        self.assertEqual(ohn.runs({2, 3, 6, 7}, {1, 4, 5, 8}), [NumberRange(2, 3, 1), NumberRange(6, 7, 1)])
+        self.assertEqual(ohn.runs(()), [])
+        # whatever the numbers, the ranges have all of them and none that is taken
+        from random import Random
+        rnd = Random(5)
+        for _ in range(300):
+            here = {rnd.randint(1, 60) for _ in range(rnd.randint(1, 25))}
+            away = {rnd.randint(1, 60) for _ in range(rnd.randint(0, 25))} - here
+            got = [n for r in ohn.runs(here, away) for n in range(r.first, r.last + 1, r.step)]
+            self.assertTrue(here <= set(got) and not away & set(got) and len(got) == len(set(got)), (here, away))
 
     def test_link_groups_pair_sides(self):
         self.assertEqual(ohn.link_groups({1, 3}, {2, 4, 8}),
+                         [(NumberRange(1, 3, 2), NumberRange(2, 8, 2))])
+        self.assertEqual(ohn.link_groups({1, 3}, {2, 4, 8}, {1, 2, 3, 4, 6, 8}),
                          [(NumberRange(1, 3, 2), NumberRange(2, 4, 2)), (None, NumberRange(8, 8))])
 
     def test_place_side_and_duplicates(self):

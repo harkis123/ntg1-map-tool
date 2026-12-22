@@ -740,9 +740,12 @@ four Czech tiles are the orientation number of an OSM address on the same
 street nearby, 81 only the conscription number). **Village addresses**
 (`addr:place`, no street) count as the street named like the place: the
 original names the roads of villages without street names after the
-village (`CZ06`: 6,654 of 26,256 named links). Per link and side, steps of 2
-become a run (nibble 3), other numbers stay single; the groups are in the
-order of their links, with relative references where they fit. Records that start
+village (`CZ06`: 6,654 of 26,256 named links). Per link and side the numbers
+become as few ranges as they can, of every number or of every second one, and
+a range runs over numbers that no house of the street has (`runs`): a link has
+14 groups at most on the disc, and had 45 beside a garden colony. The groups
+are in the order of their links, with relative references where they fit.
+Records that start
 with `00` are **aliases** of an earlier street (`00 nn`: the street
 `nn + 1` names back; Monaco's two are duplicates of the name before them):
 they have no links and are copied unchanged. Header +36 has no known

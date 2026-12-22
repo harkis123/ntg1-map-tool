@@ -14,8 +14,8 @@ new links by ``osm_xac.build``) stay behind those where OSM lacks one of them. S
 2. Each point goes to the nearest new link carrying its street's name ID, within
    ``MAX_M``, or to one about as near (``NEAR_M``) whose middle is nearer, on the left (low
    nibble) or right (high nibble) of the link's stored a -> b direction.
-3. Per link and side, the numbers become runs of every second number (nibble 3) where
-   they step by 2, else single numbers; one group per link pairs the left and right runs.
+3. Per link and side, the numbers become as few ranges as they can, of every number or of
+   every second one (``runs``); one group per link pairs the left and right ranges.
 4. ``renew`` writes the record of each such street: first the groups of the houses, then
    the disc's groups that have a number OSM does not have on that street. The unit takes
    the first group with the number and shows the middle of its first link
@@ -47,6 +47,9 @@ MAX_M = 300.0
 # a corner, beside a long link and a short one (3 % more within 50 m of the house, 134,615
 # addresses of four Lithuanian tiles; 200 m instead of 25 changes nothing more)
 NEAR_M = 25.0
+# A range runs over numbers that no house of the street has, as the disc's do, but over a
+# gap of no more than this
+GAP = 20
 
 
 TWO_NUMBERS = ("CZ", "SK")             # countries whose "1234/5" is conscription/orientation
@@ -189,20 +192,31 @@ def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids
     return dict(found), unplaced
 
 
-def runs(numbers) -> list:
-    """Sorted numbers -> NumberRanges: steps of 2 join into a run, others stay single."""
-    out = []
-    for n in sorted(numbers):
-        if out and n - out[-1][1] == 2:
-            out[-1][1] = n
-        else:
-            out.append([n, n])
-    return [NumberRange(a, b, 2 if a != b else 1) for a, b in out]
+def runs(numbers, taken=()) -> list:
+    """The numbers of one side of a link as NumberRanges, of every number or of every second
+    one, whichever are fewer. ``taken``: numbers of the street that are elsewhere; no range
+    runs over one of them (the unit takes the first group that has a number). On the disc a
+    link has 14 groups at most; the 45 houses 43-87 along a road of a garden colony, all on
+    one side, had been as many groups."""
+    def join(some: list, step: int) -> list:
+        out = []
+        for n in some:
+            if out and n - out[-1][1] <= GAP and not any(k in taken for k in range(out[-1][1] + step, n, step)):
+                out[-1][1] = n
+            else:
+                out.append([n, n])
+        return out
+    numbers = sorted(numbers)
+    second = join([n for n in numbers if n & 1], 2) + join([n for n in numbers if not n & 1], 2)
+    every = join(numbers, 1)
+    best, step = (every, 1) if len(every) < len(second) else (sorted(second), 2)
+    return [NumberRange(a, b, step if a != b else 1) for a, b in best]
 
 
-def link_groups(left: set, right: set) -> list:
-    """[(left range or None, right range or None)] for one link."""
-    lr, rr = runs(left), runs(right)
+def link_groups(left: set, right: set, taken=frozenset()) -> list:
+    """[(left range or None, right range or None)] for one link. ``taken``: the numbers of
+    the street, of this link and of others."""
+    lr, rr = runs(left, taken - left), runs(right, taken - right)
     return [(lr[i] if i < len(lr) else None, rr[i] if i < len(rr) else None)
             for i in range(max(len(lr), len(rr)))]
 
@@ -228,11 +242,13 @@ def numbers_by_street(section: bytes) -> dict:
     return out
 
 
-def street_groups(items: list) -> list:
+def street_groups(items: list, more: set = frozenset()) -> list:
     """The groups of ``items`` [(left set, right set, (block, word))], for
-    ``xac_refs.join_groups``: in the order of their links, so that most references are short."""
+    ``xac_refs.join_groups``: in the order of their links, so that most references are short.
+    ``more``: numbers that other groups of the record have."""
+    taken = frozenset(more).union(*(side for left, right, _ in items for side in (left, right)))
     return [(encode_group(lg, rg, [ref])[:-3], [ref])           # without its own, absolute reference
-            for left, right, ref in sorted(items, key=lambda i: i[2]) for lg, rg in link_groups(left, right)]
+            for left, right, ref in sorted(items, key=lambda i: i[2]) for lg, rg in link_groups(left, right, taken)]
 
 
 def _sides(groups: list) -> int:
@@ -260,14 +276,15 @@ def renew(section: bytes, streets: dict, known) -> tuple:
         read = have.get(nid, [])
         if len(read) != len(old):
             raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old), len(read)))
-        keep = []
+        keep, more = [], set()
         for group, g in zip(old, read):
-            numbers = [side.numbers() for side in (g.left, g.right)]
-            if any(numbers) and set().union(*(n or () for n in numbers)) <= known(nid, group[1]):
+            numbers = set().union(*(side.numbers() or () for side in (g.left, g.right)))
+            if numbers and numbers <= known(nid, group[1]):
                 dropped += 1
             else:
                 keep.append(group)
-        new = street_groups(items) + keep
+                more |= numbers
+        new = street_groups(items, more) + keep
         sides += _sides(new) - _sides(old)
         records[nid] = join_groups(new)
     new_bounds = [0]
