@@ -190,8 +190,15 @@ back and checked against its relation's via node and ways.
 run's length and cost (base 4), and the routing records follow them in the
 same format (the decoder reads them since Dec 2; before, it took the two
 words for records and found none). About one link in ten has records
-(Monaco 27 of 289). The level-1 rules applied to the level-2 links, with
-each link's stored length and cost, reproduce them:
+(Monaco 27 of 289). The attribute word of a link of levels 2–4 follows from
+those of its level-1 links (`higher_levels.level_link`, [ATTRIBUTES.md](ATTRIBUTES.md)):
+no bit 19 (high-speed road), and so no bit 8 in the wide records there (none
+of 290), but the kind of road and the pair words the route options test. In
+turn bits 25–24 of every level-1 link name the highest level it is on
+(`osm_xac.settle_words`). Until December 22 the builder wrote every link of
+the higher levels as a road that is no motorway, without pair words, and left
+bits 25–24 as the disc or a similar road had them. The level-1 rules applied to
+the level-2 links, with each link's stored length and cost, reproduce them:
 
 | Tile `_2` | Short on disc | generated, same code | Wide on disc | generated | length and cost close | summary equal |
 |---|---:|---:|---:|---:|---:|---:|

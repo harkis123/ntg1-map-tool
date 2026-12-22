@@ -43,11 +43,21 @@ high half is overridden by a payload word; bit 15: the low half).
 | 19 | high-speed road | maxspeed ≥ 110: 58 %, 90: 7 %. The router can ask for chains made only of such links ([XAC-ROUTING.md](XAC-ROUTING.md)) |
 | 2–0 | **routing class** 0 (most important) … 7: the router ignores links above its current level | firmware `0x0c38442e`; chain records ([XAC-ROUTING.md](XAC-ROUTING.md)) |
 | 9, 8 | link **inside a junction** (short connecting piece of a large crossing) | the paths of the junction records run over these links and roundabout links |
+| 25, 24 | the **highest level** the road is on: 1, 2, 3, and 0 for level 4 | exact: all 477,707 links of 19 tiles in 10 countries, against the paths of the levels (Dec 22) |
+| 12–10 | together the **kind of road**, below: 0 motorway | the unit's route option *motorway* tests `word & 0x1C00 == 0` ([REA-PREDICATE-FIELD-ORIGINS](archive/REA-PREDICATE-FIELD-ORIGINS.md)) |
+| 14 | outside the mapped towns, in a country not mapped in full; set on every link of levels 2–4 | BA BG CS CZ EE GR HR HU LT LV MK PL RO SI SK, 7–100 % of the links; none in AU BE CH DE DM FI FR IR IT NO PO SP SW UK (every 16th tile, Dec 22) |
+| 18 | local road there | half to a fifth of those links; never on a road of levels 3 and 4 |
 | 30 | two **pair words** follow (see below) | set on roundabouts 94 %, ramps 98 %, motorways 42 % |
 | 29 | a **list** follows (see below) | set on motorway / primary / secondary 87–99 %, tertiary 11 %, local roads 1–3 % |
 | 29, 25, 24 and 2, 1, 0 | **road class** (functional class), see the table | patterns below |
-| 31, 28, 27, 26, 23–20, 18, 15, 14 | always 0 in the expanded word (31 and 15 are the override flags) | all 86,703 links |
-| 11 | open (rarely set) | |
+| 31, 28, 27, 26, 23–20, 18, 15, 14 | always 0 in the expanded word of Luxembourg (31 and 15 are the override flags) | all 86,703 links |
+| 26 | open (7–17 % of the links in the countries of Western Europe, always 0 at levels 2–4) | |
+
+Kind of road in bits 12–10, at level 1: 4 any road, 5 slip road, 0 motorway,
+1 and 3 other road with separate carriageways, 2 road without crossings and with
+one carriageway. A link of levels 2–4 has 2 where its pieces have 4 or 2, 1
+where they have 1 or 3, and 5 and 0 as they are; the whole rule for such a word
+is `higher_levels.level_link` (20,128 of 20,139 links of 27 tiles bit for bit).
 
 Road-class patterns (Luxembourg, bits 29 25 24 · 2 1 0, most frequent):
 

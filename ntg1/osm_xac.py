@@ -380,9 +380,30 @@ def apply_classes(nt: NewTile, classes: dict) -> NewTile:
 
 # -- level 2 ---------------------------------------------------------------------------------
 
-LEVEL2_CLEAR = 0x1000 | 0x10000 | 0x20000 | 0x40000000 | 0x20000000
-LEVEL2_SET = 0x4800
+TOP_LEVEL = 0x3000000       # attribute bits 25-24: the highest level a road is on, 4 as 0
+PART_MAPPED = 0x44000       # attribute bits 14 and 18, see ``settle_words``
 DIRECTION_BITS = {0: 0, 1: 0x08, -1: 0x10, 2: 0x18}     # travel from -> to: bits 4-3
+
+
+def settle_words(tile, transit: dict) -> None:
+    """The bits of the attribute words of a tile's links (in place) that follow from the
+    whole network. ``transit``: {level: the links chosen for it}, for the levels above 1.
+
+    Bits 25-24 give the highest level the road is on: 1, 2, 3, and 0 for level 4. V19 has
+    no exception (all 477,707 links of 19 tiles in 10 countries). A word learned from
+    another road or kept from the disc says so of the old network.
+
+    Bits 14 and 18 are clear: V19 has them only in the countries of Eastern Europe that
+    were not mapped in full, 14 on the roads outside the mapped towns and 18 on the local
+    ones among them; in Germany, France, Italy or Finland no link has either, and next to
+    none in the tile of Vilnius. A tile from OpenStreetMap is mapped in full."""
+    top = {}
+    for level, links in sorted(transit.items()):
+        top.update(dict.fromkeys(links, level))
+    for lid, l in tile.links.items():
+        word = l.word & ~(TOP_LEVEL | PART_MAPPED) | (top.get(lid, 1) & 3) << 24
+        if word != l.word:
+            tile.links[lid] = xac_tile.TileLink(lid, l.a, l.b, word, l.pair, l.lst)
 
 
 def level_border(tile, level: int) -> set:
@@ -649,25 +670,20 @@ def level2_tile(tile, runs, graph, tables, old_level2, dictionary, headers: Opti
         (s, se), (t, te) = run[0], run[-1]
         a = graph.links[s].node(se)
         b = graph.links[t].node(1 - te)
-        w = tile.links[s].word if se == 0 else _flip(tile.links[s].word)
-        # the direction of the whole run, not of its first piece (a -> b is from -> to)
-        w = (w & ~0x18) | DIRECTION_BITS[hl.run_travel(graph, run)]
         # speed of the run: mean speed over its links
         total = sum(graph.length(l) for l, _ in run) or 1.0
         hours = sum(graph.length(l) / SPEED_KMH[(tile.links[l].word >> 5) & 7] for l, _ in run)
-        mean = total / hours if hours else SPEED_KMH[(w >> 5) & 7]
+        mean = total / hours if hours else SPEED_KMH[(tile.links[s].word >> 5) & 7]
         speed = next((k for k, lim in enumerate(SPEED_LIMITS) if mean > lim), 7)
-        w = ((w & ~LEVEL2_CLEAR) | LEVEL2_SET) & ~0xE0 | (speed << 5)
+        # the direction of the whole run, not of its first piece (a -> b is from -> to)
+        w, pair = hl.level_link([tile.links[l].word for l, _ in run], [tile.links[l].pair for l, _ in run],
+                                DIRECTION_BITS[hl.run_travel(graph, run)], speed)
         cost = run_cost(graph, tables, tile, run)
-        pair = tile.links[s].pair
-        ferry = len(pair) > 1 and pair[1] & PAIR_FERRY          # (never a road and a ferry in one run)
-        if ferry:                       # as on the disc: the pair words, and no "high-speed road" (bit 19)
-            w = w & ~0x80000 | 0x40000000
         index, extra = xac_tile.attribute_entry(w, dictionary, cache)
-        extra = list(extra) + ([p & 0x7FFF for p in pair] if ferry else [])
+        extra = list(extra) + list(pair)
         suffix = [encode_base4(int(round(total))), encode_base4(int(cost))]
         payloads[i] = xv.LinkPayload(0, None, index, extra, [], suffix)
-        glinks[i] = GLink(i, a, b, w, (), (decode_base4(suffix[0]), decode_base4(suffix[1])))
+        glinks[i] = GLink(i, a, b, w, pair, (decode_base4(suffix[0]), decode_base4(suffix[1])))
         for n in (a, b):
             if n not in nodes:
                 x, y = tile.nodes[n]
@@ -1089,6 +1105,11 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     for level in [2] + sorted(units):
         selection[level] = level_selection(nt.tile, tables, level, within, chosen.get(level))
         within = selection[level][0]
+    settle_words(nt.tile, {level: s[0] for level, s in selection.items()})
+    within = None
+    for level, (links, *_) in sorted(selection.items()):        # the runs end where the words change
+        selection[level] = level_selection(nt.tile, tables, level, within, links)
+        within = links
     transit, runs, kept, graph = selection[2]
     bands = block_bands(nt.tile, {lv: (s[0], level_border(nt.tile, lv)) for lv, s in selection.items()})
     if sizes_only:
@@ -2011,7 +2032,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 15         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines
+LAYOUT_VERSION = 16         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 
@@ -3425,10 +3446,13 @@ def check_levels(view, tile: str) -> dict:
     """Read a tile's levels 2-4 back (``view``: a disc or ``xac_relayout.overlay``): every
     path expands over detailed links from one end of its link to the other, all its links
     lie in the first block bands, and its block lists stay inside the bands they may name.
+    The attribute word of a link follows from those of its path (``higher_levels.level_link``),
+    and every detailed link names the highest level it is on.
     Returns {level: {"paths", "links", "blocks 01", "blocks 10"}} and the band ends."""
     from .attributes import AttributeDictionary
     from .geometry import GeometryDecoder
     from . import higher_levels as hl
+    from .local_records import Graph
     from .subset import tile_table
     members = {m.name: m for m in view.members}
     m1, m2 = members[tile + "_1.xac"], members[tile + "_2.xac"]
@@ -3464,8 +3488,9 @@ def check_levels(view, tile: str) -> dict:
                 raw = view.read(m.offset, m.size)
                 _, off, size = unit_entry(raw, number, True)
                 demand(raw[off:off + size] == parts[0], "ED722_4.b holds another level-4 block")
-    out = {"cutoffs": (cuts, subs)}
-    for level, (payloads, refs) in units.items():
+    out, top = {"cutoffs": (cuts, subs)}, {}
+    graph = Graph.from_decoded(g1)
+    for level, (payloads, refs) in sorted(units.items()):
         starts = [0]                    # the blocks one after the other, each with its frame
         for p in payloads[:-1]:
             starts.append(starts[-1] + 20 + len(p))
@@ -3484,12 +3509,19 @@ def check_levels(view, tile: str) -> dict:
             demand((a.x, a.y, b.x, b.y) == (ha.x, ha.y, hb.x, hb.y), "Level %d path does not join its link's nodes" % level)
             for ro, _ in run:
                 demand(block_of(ro) < cuts[1], "Level %d link outside the first bands" % level)
+                top[ro] = level
+            word, pair = hl.level_link([graph.links[ro].word for ro, _ in run], [graph.links[ro].pair for ro, _ in run],
+                                       DIRECTION_BITS[hl.run_travel(graph, [(ro, 1 - o) for ro, o in run])], 0)
+            ad = e.attributeDecoding
+            stats["words not as the path's"] += (word, pair) != (ad["expandedDictionaryWord"] & ~0x800080E0,
+                                                                 tuple(w & 0x7FFF for w in ad["pairWords"] or ()))
             for kind, blk in p.block_lists:
                 demand(blk < (cuts[1] if kind == 1 else cuts[3]), "Block list names a block outside its band")
                 stats["blocks %02d" % (1 if kind == 1 else 10)] += 1
             stats["paths"] += 1
             stats["links"] += len(run)
         out[level] = dict(stats)
+    out["links with another highest level"] = sum(1 for i, l in graph.links.items() if l.word >> 24 & 3 != top.get(i, 1) & 3)
     return out
 
 

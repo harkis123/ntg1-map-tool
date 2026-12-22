@@ -640,9 +640,44 @@ def restricted(graph: Graph, links: set) -> Graph:
                  graph.forbidden)
 
 
+ROAD_KIND = (0, 1, 2, 1, 2, 5, 2, 5)    # attribute bits 12-10 of a level-1 link -> of its link of levels 2-4
+
+
+def run_key(word: int) -> tuple:
+    """What the level-1 links of one higher-level link have in common on the disc, by their
+    attribute words: routing class, bit 13 (separate carriageway), bit 18, the highest
+    level of the road (bits 25-24) and the kind of road in bits 12-10: motorway (0, the
+    route option's test), slip road (5), other road with separate carriageways (1), any
+    other road (2). Of the nodes of 19 tiles of V19 where only one of these changes
+    along a road of a higher level (377 of them), all are nodes of the level."""
+    return word & 0x03042007, ROAD_KIND[word >> 10 & 7]
+
+
+def level_link(words: list, pairs: list, direction: int, speed: int) -> tuple:
+    """(attribute word, pair words) of a link of levels 2-4 from those of its level-1 links
+    in driving order. ``direction``: bits 4-3, ``speed``: the speed category - 1.
+
+    Gives both for 20,128 of the 20,139 links of levels 2-4 in 27 tiles of V19 bit for
+    bit: ``run_key`` as in every piece, with the kind of road in bits 12-10; bit 14 set;
+    bits 8 and 9 when every piece is inside a junction (has one of them); bits 16, 17, 19,
+    26 and 29 clear. Of the pair words what every piece has of bits 3 and 11 (tunnel) of
+    word 0 and 7-10 (toll, car train, ferry) of word 1; none of these: no pair words. The
+    unit's route options test bits 12-10 and the pair words at every level, so a motorway
+    or a tunnel has to be one here as well."""
+    some, inside, w0, w1 = 0, True, 0x808, 0x780
+    for word, pair in zip(words, pairs):
+        some |= word
+        inside = inside and bool(word & 0x300)
+        w0, w1 = (w0 & pair[0], w1 & pair[1]) if len(pair) > 1 else (0, 0)
+    word = words[0] & 0x03042007 | ROAD_KIND[words[0] >> 10 & 7] << 10 | 0x4000 | direction | speed << 5
+    if inside:
+        word |= some & 0x300
+    return (word | 0x40000000, (w0, w1)) if w0 or w1 else (word, ())
+
+
 def kept_nodes(graph: Graph, links: set) -> set:
     """Nodes of a selected network that stay nodes one level up: border nodes, nodes where
-    it branches or ends, where the road class changes, where opposite one-ways meet, and
+    it branches or ends, where the road's kind changes (``run_key``), where opposite one-ways meet, and
     where the turn from one of two links into the other is forbidden (one link over both
     would allow it: the node's record has to say it)."""
     near = {}
@@ -654,7 +689,7 @@ def kept_nodes(graph: Graph, links: set) -> set:
     for node, inc in near.items():
         if node in graph.border or len(inc) != 2 or inc[0].id == inc[1].id:
             kept.add(node)
-        elif inc[0].cls != inc[1].cls or inc[0].ferry != inc[1].ferry:
+        elif run_key(inc[0].word) != run_key(inc[1].word) or inc[0].ferry != inc[1].ferry:
             kept.add(node)
         elif _conflict(_travel_through(inc[0], node), _travel_through(inc[1], node, leaving=True)):
             kept.add(node)              # opposite one-ways meet: a higher-level link has one direction
@@ -733,8 +768,8 @@ def compare_level2(disc, name_1: str, tables: CostTables) -> dict:
     graph = Graph.from_decoded(d1)
     generated = transit_links(graph, tables)
     full = transit_links(graph, tables, ALL_LEVELS, (is_tunnel,))
-    position = {(p.x, p.y): i for i, p in enumerate(d1.points)}
-    disc_nodes = {position[(p.x, p.y)] for p in d2.points if (p.x, p.y) in position}
+    places = {(p.x, p.y) for p in d2.points}
+    disc_nodes = {i for i, p in enumerate(d1.points) if (p.x, p.y) in places}      # Monaco has two nodes at one place
     # the direction of each stored link against its run's (paths are in the order of the links)
     agree = 0
     for path, edge in zip(stored, d2.edges):

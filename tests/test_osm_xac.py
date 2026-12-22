@@ -841,6 +841,8 @@ class DiscTests(unittest.TestCase):
         v = xr.overlay(self.disc, {n: s.rewrite(n, d, empty) if n in rewrite else d for n, d in new.items()})
         levels = ox.check_levels(v, "ED722_LU01")
         self.assertEqual([levels[k]["paths"] for k in (2, 3, 4)], [report["level_links"][k] for k in (2, 3, 4)])
+        self.assertEqual([levels[k]["words not as the path's"] for k in (2, 3, 4)], [0, 0, 0])
+        self.assertEqual(levels["links with another highest level"], 0)
         self.assertEqual(ox.check_borders(v, "ED722_LU01")["isolated"], 0)
         self.assertEqual(ox.check_names(v, "ED722_LU01")["stale"], 0)      # trailers name the links' blocks
         table = tile_table(v)
@@ -934,6 +936,7 @@ class DiscTests(unittest.TestCase):
         # block bands: the level-2 network and its side roads first; lists stay in their bands
         levels = ox.check_levels(v, "ED722_MO00")
         self.assertEqual(levels[2]["paths"], report["level2_links"])
+        self.assertEqual((levels[2]["words not as the path's"], levels["links with another highest level"]), (0, 0))
         cuts, subs = levels["cutoffs"]
         ends = report["band_ends"]
         self.assertEqual((subs[0], cuts[0], cuts[1], subs[1], cuts[2], cuts[3]), tuple(ends[:6]))

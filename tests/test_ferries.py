@@ -276,6 +276,25 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(sorted((e.attributeDecoding["expandedDictionaryWord"], tuple(w & 0x7FFF for w in e.attributeDecoding["pairWords"]))
                                 for e in back.edges), [(0x000048A2, ()), (0x000048A2, ()), (0x400048C2, SHIP)])
 
+    def test_a_link_of_a_level_is_no_high_speed_road(self):
+        # as on the disc: bit 19 stays at level 1, and with it bit 8 of the chain records
+        tile = xac_tile.TileInput({i: (1230000 + 900 * i, 6190000 + 400 * (i % 2)) for i in range(9)}, {
+            i: xac_tile.TileLink(i, i, i + 1, 0x000910A2 if i % 2 else 0x000910C3, (), ()) for i in range(8)}, {})
+        graph = xac_tile.routing_graph(tile)
+        graph.border = {0, 8}
+        tables = SimpleNamespace(primaryValues=[50] * 512, auxiliaryValues=[77] * 8)
+        old = SimpleNamespace(points=[], records=[]), struct.pack(">2H6i4H", 3, 30000, *[0] * 8, 1, 1) + bytes(20)
+        runs = [[(i, 0)] for i in range(8)]                    # every link a link of the level: a chain long enough for a record
+        payloads, _, _, _ = osm_xac.level2_tile(tile, runs, graph, tables, old, [0x80008000] + [0x18] * 2047)
+        back = osm_xac._read_back_at(payloads, [0x80008000] + [0x18] * 2047, [0])
+        self.assertEqual({e.attributeDecoding["expandedDictionaryWord"] for e in back.edges}, {0x000048A2, 0x000048C3})
+        for i in range(8):
+            tile.links[i].word = 0x000910A2                     # one class: the chain gets its two records
+        payloads, _, _, _ = osm_xac.level2_tile(tile, runs, graph, tables, old, [0x80008000] + [0x18] * 2047)
+        back = osm_xac._read_back_at(payloads, [0x80008000] + [0x18] * 2047, [0])
+        tails = [e.attributeDecoding["localTail"] for e in back.edges]      # length, cost, then a record: control, summary, ...
+        self.assertEqual([hex(t[3] & 0x7FFF) for t in tails if len(t) > 2], ["0x8a7", "0x8a7"])
+
 
 class MapTests(unittest.TestCase):
     def lines(self, layer, cls):

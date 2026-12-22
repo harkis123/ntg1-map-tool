@@ -239,6 +239,35 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(hl.merged_links(g, {0, 1, 2, 3})), 2)
         self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3, "up", "down"}), {0, 1, 3, 4})
 
+    def test_a_run_ends_where_the_kind_of_road_changes(self):
+        g = grid_graph()
+        for bits in (0x400, 0x2000, 0x1000000, 0x40000):        # slip road, separate carriageway, highest level, bit 18
+            word, g.links[3].word = g.links[3].word, g.links[3].word ^ bits
+            self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3}), {0, 3, 4}, hex(bits))
+            g.links[3].word = word
+        for old, new in ((0x1000, 0x800), (0, 0xE0), (0, 0x10000), (0, 0x80000), (0, 0x100)):
+            word, g.links[3].word = g.links[3].word, g.links[3].word & ~old | new   # no other bit ends it
+            self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3}), {0, 4}, hex(new))
+            g.links[3].word = word
+
+    def test_words_of_a_higher_level_link(self):
+        """Links of level 2 of V19 (LT08, LT00, LT03, LT0G, CZ00, CZ10) and the level-1 links of their paths."""
+        ramp, ring, tunnel, toll, ferry = (0, 0x80), (0x100, 0), (0x800, 0), (0, 0x180), (0, 0x400)
+        for name, words, pairs, stored, kept in (
+                ("road", (0x22005172, 0x22015262), ((), ()), 0x02004B72, ()),                      # bits 12-10: 4 -> 2
+                ("expressway", (0x02091082, 0x020B0882, 0x020B0882), ((), (), ()), 0x02004882, ()),
+                ("motorway", (0x60096028, 0x60096028), (ramp, ramp), 0x40006028, ramp),             # 0 stays: the route option
+                ("motorway of two kinds", (0x60086C68, 0x600A6468), (ramp, ramp), 0x40006468, ramp),
+                ("only some pieces have the pair words", (0x620A6472, 0x220A6472), (ramp, ()), 0x02006472, ()),
+                ("slip road", (0x4200556A, 0x4200556A), (ramp, ramp), 0x4200556A, ramp),
+                ("roundabout", (0x430050B1, 0x430050B1), (ring, ring), 0x030048B1, ()),             # one at level 1 alone
+                ("partly inside a junction", (0x220150A2, 0x020152A2, 0x020152A2), ((), (), ()), 0x020048A2, ()),
+                ("tunnel", (0x60092068, 0x60092070), (tunnel, tunnel), 0x40006070, tunnel),
+                ("toll", (0x60012028, 0x60012028), (toll, toll), 0x40006028, toll),
+                ("ferry", (0x600010C4, 0x600010C4), (ferry, ferry), 0x400048C4, ferry)):
+            word, pair = hl.level_link(list(words), list(pairs), stored & 0x18, stored >> 5 & 7)
+            self.assertEqual((hex(word), pair), (hex(stored), kept), name)
+
     def test_a_run_ends_where_the_turn_along_it_is_forbidden(self):
         """One link over both would allow it; between two links the node's record forbids it."""
         g = grid_graph()
