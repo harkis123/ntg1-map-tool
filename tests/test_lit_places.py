@@ -384,7 +384,11 @@ class StreetTests(unittest.TestCase):
             "SENAJI": (x + 300, y), "JAUNAJI": (x, y - 3500), "PIRMAJI": (x, y + 4000), "OTRAJI": (x + 3000, y + 4000),
             "MALAJI": (x - 4000, y), "DVINAJI": (x - 3000, y + 3500), "KATRAJI": by("MIERA IELA", 0, 100),
             "BLAKUSI": by(cls.theirs, 0, 200), "ZVIRGZDI": village.spot or stage._middle(village)}
+        cls.farms = [(x - 9000, y), (x - 9000, y - 3000)]           # villages without street names, of a road at each centre
         cls.places = [lp.Settlement(name, point, 3, 10) for name, point in at.items()]
+        for name, (fx, fy), off in (("TOLIMAJI", cls.farms[0], 900), ("ARTIMAJI", cls.farms[1], 150)):
+            cls.places.append(lp.Settlement(name, (fx, fy), 3, 10))
+            cls.places[-1].numbers = [((fx, fy + off), 1), ((fx + 20, fy + off + 40), 2), ((fx, fy + 1000), 3)]
         cls.places.append(lp.Settlement("DVINAJI", (x - 3000, y + 6500), 3, 10))        # two of a name in one commune
         homes, number = lp.Homes(lp.Atlas(cls.places, [])), {name: i for i, name in enumerate(at)}
         for name, street, point, numbers in (
@@ -422,7 +426,9 @@ class StreetTests(unittest.TestCase):
             across(cls.MILENBAHA, *spot[cls.MILENBAHA])), [])
         # as a build does it: the update first, which leaves the new streets and the numbers to ``enter``
         report = {"a tile": {"roads": roads + road(None, (x - 4500, y + 200), (x - 3500, y + 200))
-                             + road(None, (x - 4100, y - 420), (x - 3900, y - 420))}}
+                             + road(None, (x - 4100, y - 420), (x - 3900, y - 420))
+                             + sum((road(None, (fx - 100, fy + off), (fx + 100, fy + off))
+                                    for fx, fy in cls.farms for off in (10, 950)), [])}}
         addresses = lu.Points((point, street, homes.number[k]) for point, street, k in homes.points)
         blocks = lu.lit_for_tiles(cls.lit, "LV", report, None, incoming, points=(addresses, []),
                                   settled=(lp.Atlas(cls.places, []), homes))
@@ -549,6 +555,13 @@ class StreetTests(unittest.TestCase):
         self.assertEqual(self.numbers([record]), [{31, 32, 33}])
         x, y = self.at["MALAJI"]
         self.assertLess(lp.distance_m(self.place(record), (x, y - 420)), 5)
+
+    def test_a_village_of_farms_without_street_names(self):
+        """Its record is on the road at the centre, if a house is near, else beside a house."""
+        for name, (x, y), off in (("TOLIMAJI", self.farms[0], 950), ("ARTIMAJI", self.farms[1], 10)):
+            record, = self.streets(name)[name]
+            self.assertEqual(self.numbers([record]), [{1, 2, 3}])
+            self.assertLess(lp.distance_m(self.place(record), (x, y + off)), 40, name)
 
     def test_the_update_leaves_the_streets_to_the_settlements(self):
         """Alone it would put GARA IELA into the commune of the nearest record as well."""

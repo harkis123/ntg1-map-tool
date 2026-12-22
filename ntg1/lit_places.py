@@ -67,6 +67,7 @@ REACH_M = {5: 25000.0, 4: 12000.0}      # an address this near a settlement of t
 VILLAGE_M = 8000.0              # ... where the settlement is no city or town
 MATCH_M = 400.0                 # a street record of the same name this near is the street
 CROSS_M = 1500.0                # the record of a street that crosses a new one is this near
+VILLAGE_ROAD_M = 200.0          # the road at a village's centre has its name if a house is this near, else that at a house
 BESIDE_M = (150.0, 500.0)       # a road without houses of its name is the settlement's whose houses are this near
 NO_REF = Ref(-1, -1)
 IDS = 600_000_000               # ids of new places (field 533); the original's end at 522 million
@@ -1197,11 +1198,7 @@ class Stage:
                 near = [(name, r, pos) for c, name, r, pos in self.known.get(self._street_key(text), ())
                         if c is t.commune and self._may_use(t, r)
                         and distance_m(pos, middle) <= (PLACE_M if id(r) in self.owner else MATCH_M)]
-                # at the house in their middle: the routing tile names the road beside each house
-                # (``street_records.roads_by_houses``), and the middle of farms may be 1 km from all
-                def on_road(p, houses=houses):
-                    return self.on_road(min((h[0] for h in houses), key=lambda q: distance_m(q, p)))
-                self._enter_street(t, text, on_road, houses, near)
+                self._enter_street(t, text, self._beside(houses), houses, near)
                 count["streets_of_houses_far_from_their_road"] += 1
         self._settle_the_rest()
         self._villages(homes)
@@ -1331,6 +1328,13 @@ class Stage:
         near = near + [self._new_street(t, text, on(_middle(some)), crossing) for some in _groups(far)]
         self._add_numbers(houses, near)
 
+    def _beside(self, houses: list):
+        """``on`` of ``_enter_street`` for houses without a road of their street: on the road
+        beside the house that is nearest to the point. The routing tile names the roads beside
+        the houses (``street_records.roads_by_houses``), and the middle of a village of farms may
+        be 1 km from all of them."""
+        return lambda point: self.on_road(min((h[0] for h in houses), key=lambda q: distance_m(q, point)))
+
     def _new_street(self, t: _Town, text: str, spot, crossing) -> tuple:
         """(name, record, position) of a new record of place ``t``'s street, without numbers yet."""
         c, r = t.commune, self.book.make(STREET, [(34, 0, spot), (85, 0, 0)])
@@ -1405,7 +1409,8 @@ class Stage:
         stand at its streets: those of BENDORAI say Bendoriai, those of NIDA Neringa, and who
         looks for a street there may know the name from the disc."""
         city = lambda t: t.node is not None and self.atlas.settlements[t.node].rank == 5
-        gone = {id(t) for t in self.towns.values() if t is not t.commune and t.node is None and not city(t.commune)}
+        gone = {id(t) for t in self.towns.values() if t is not t.commune and not city(t.commune)
+                and (t.node is None or not self.atlas.settlements[t.node].rank)}
         beside = defaultdict(Counter)
         for near in self.known.values():
             for _, _, r, pos in near:
@@ -1479,7 +1484,10 @@ class Stage:
             spot = t.spot or self.on_road(point)
             near = [(name, r, pos) for c, name, r, pos in self.known.get(self._street_key(t.name), ())
                     if c is t.commune and distance_m(pos, spot) <= PLACE_M and self._may_use(t, r)]
-            self._enter_street(t, t.name, self.on_road, numbers[key], near or [self._new_street(t, t.name, spot, ())])
+            on, houses = self._beside(numbers[key]), numbers[key]
+            if min(distance_m(h[0], spot) for h in houses) > VILLAGE_ROAD_M:
+                spot = on(_middle(houses))
+            self._enter_street(t, t.name, on, houses, near or [self._new_street(t, t.name, spot, ())])
             self.count["villages_without_street_names"] += 1
             if roads.get(key):
                 self._add_numbers(numbers[key], roads[key])
@@ -1545,7 +1553,7 @@ class Stage:
         for text in dict.fromkeys(list(new) + [x for x in old if any(id(r) in given for r in old[x])]):
             of, added = defaultdict(list), new.get(text, [])        # name of a place -> its records
             for r in old.get(text, []) + added:
-                of[(self.owner.get(id(r)) or c).name].append(r)
+                of[self._whose(r, c).name].append(r)
             if text not in sets and not added:  # one place, or a street of the disc through several
                 continue
             if text not in items:
@@ -1635,6 +1643,12 @@ class Stage:
         self.behind[id(row[-1])] += added
         return g
 
+    def _whose(self, r, c: _Town) -> _Town:
+        """The place a record is under in the lists of the commune ``c``: its locality there,
+        else ``c`` itself, as for the original's 25 records that two communes list."""
+        o = self.owner.get(id(r))
+        return o if o is not None and o.commune is c else c
+
     def _set_entries(self, c: _Town, lst: PagedList, of: dict, groups: list) -> Optional[list]:
         """The entries of a name's set with the records ``of`` the places; None: as they were.
         What the set has under other names (postcodes) stays."""
@@ -1650,7 +1664,7 @@ class Stage:
             more = [r for r in records if not any(r is x for x in has.get(name, ()))]
             if more:
                 want[name] = more
-        left = [r for r in has.get(c.name, ()) if self.owner.get(id(r), c).name != c.name]
+        left = [r for r in has.get(c.name, ()) if self._whose(r, c).name != c.name]
         if not want and not left:
             return None
         out, gone = [], []
