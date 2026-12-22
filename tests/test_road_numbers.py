@@ -95,6 +95,38 @@ class ShieldTests(unittest.TestCase):
             self.assertEqual(list(gc.shield_letters(gdb, box, area, workers=3).items()), list(one.items()))
 
 
+class ERoadTests(unittest.TestCase):
+    """OSM has the E numbers in ``int_ref`` beside the national number in ``ref``."""
+
+    def test_where_the_original_writes_the_e_number_instead(self):
+        # as Lithuania is: E85 along the A1 and the A15, A numbers only where there is no E road
+        shields = learnt([[roads("º§141", "¸§E85", "KAUNO GATVE~¸§E85", "¸§E85"), roads("¹§A14", "º§102", "¸§E85", "¸§E67")]])
+        self.assertEqual(shields, {"E": "¸", "###": "º", "A": "¹", "E85": "¸", "E67": "¸"})
+        for tags, numbers in (({"ref": "A1", "int_ref": "E 85"}, [("¸", "E85")]), ({"ref": "A14"}, [("¹", "A14")]),
+                              ({"ref": "A5;A16", "int_ref": "E 85;E 67"}, [("¸", "E85"), ("¸", "E67")]),
+                              ({"ref": "2001", "int_ref": "E 67"}, [("¸", "E67")]), ({"int_ref": "E 85"}, [("¸", "E85")]),
+                              ({"ref": "A5;E 67"}, [("¸", "E67")]), ({"ref": "A1", "int_ref": "AH6"}, [("¹", "A1")]),
+                              # an E number the original does not have (Belgium's E46: its roads show "N89")
+                              ({"ref": "A19", "int_ref": "E 46"}, [("¹", "A19")]), ({"int_ref": "E 46"}, [("¸", "E46")])):
+            self.assertEqual(gc.road_numbers(tags, shields), numbers, tags)
+
+    def test_where_it_does_not(self):
+        # as Czechia is: E numbers only on the few pieces without a number of their own
+        shields = learnt([[roads("ü§35", "ä§E442", "ü§35", "ü§35", "ö§D1", "ü§35")]])
+        self.assertEqual(shields, {"##": "ü", "D": "ö", "E": "ä"})
+        for tags, numbers in (({"ref": "35", "int_ref": "E 442"}, [("ü", "35")]), ({"int_ref": "E 442"}, [("ä", "E442")]),
+                              ({"ref": "E 442;35"}, [("ü", "35")])):
+            self.assertEqual(gc.road_numbers(tags, shields), numbers, tags)
+        self.assertEqual(gc.road_numbers({"ref": "A1", "int_ref": "E 5"}, {"A": "N"}), [("N", "A1")])      # Great Britain
+
+    def test_ways_with_one_ref_and_different_e_numbers(self):
+        ways = [((9000 * k, 0), (9000 * k + 4000, 0), 1, (), {"highway": "trunk", "ref": "A1", **more})
+                for k, more in enumerate(({"int_ref": "E 85"}, {}, {"int_ref": "E 67"}))]
+        for made in (gc.segments, gc.packed_segments):
+            segs = made(ways, {"E": "¸", "A": "¹", "E85": "¸", "E67": "¸"})
+            self.assertEqual([s[6] for s in segs], [(("¸", "E85"),), (("¹", "A1"),), (("¸", "E67"),)])
+
+
 class LabelTests(unittest.TestCase):
     SHIELDS = {"###": "º", "E": "¸", "A": "¹"}
 

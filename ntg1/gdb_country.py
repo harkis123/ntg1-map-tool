@@ -102,13 +102,16 @@ def number_kind(number: str) -> str:
 def road_numbers(tags: Optional[dict], shields: dict) -> list:
     """The road numbers of a way that its label shows: [(shield letter, number)]. The
     original writes two at most, with one shield letter (all of V19's 1.9 million labels
-    with a number, but for 280 in Portugal); here the first number's."""
-    out = []
-    for part in ((tags or {}).get("ref") or "").split(";"):
+    with a number, but for 280 in Portugal); here the first number's. An E number (OSM's
+    ``int_ref``, or ``ref`` too) comes before the national ones if it is in ``shields``
+    itself, else after them (``shield_letters``)."""
+    tags, out = tags or {}, []
+    for part in ("%s;%s" % (tags.get("ref") or "", tags.get("int_ref") or "")).split(";"):
         number = part.replace(" ", "").upper()
         letter = shields.get(number) or shields.get(number_kind(number))
         if letter and (letter, number) not in out:
             out.append((letter, number))
+    out.sort(key=lambda n: 0 if number_kind(n[1]) != "E" else -1 if n[1] in shields else 1)
     return [n for n in out if n[0] == out[0][0]][:2]
 
 
@@ -151,14 +154,16 @@ def shield_letters(gdb, box, area: "Area", layer: int = 0, workers: int = 1) -> 
     original writes them on the roads inside the area (the most frequent letter of each
     kind; the letters differ from country to country), and {number: letter} for the
     numbers it gives another one (Estonia's 10 and 92 are main roads, its other numbers of
-    two digits are not). ``workers`` > 1: the clusters' tiles are read in that many forked
-    processes (Germany's 10,291 tiles: five minutes in one loop, Dec 17)."""
+    two digits are not) and for all E numbers it has where it writes a road's E number
+    rather than its national one (``_e_numbers_first``). ``workers`` > 1: the clusters'
+    tiles are read in that many forked processes (Germany's 10,291 tiles: five minutes in
+    one loop, Dec 17)."""
     L = gdb.layer(layer)
     clusters = list(gdb.clusters_in(L, *box))
 
     def some(span) -> dict:
-        """{(number, letter): lines} of the clusters ``span``."""
-        seen = Counter()
+        """{(number, letter): (lines, their length)} of the clusters ``span``."""
+        seen = {}
         for ci in clusters[span[0]:span[1]]:
             entries, dictionary = gdb.cluster(L, ci)
             for e in entries:
@@ -176,27 +181,42 @@ def shield_letters(gdb, box, area: "Area", layer: int = 0, workers: int = 1) -> 
                     if "§" not in text or not all(area.inside((origin[0] + (x << L.shift), origin[1] + (y << L.shift)))
                                                   for x, y, _ in el.points):
                         continue
+                    length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(el.points, el.points[1:]))
                     for part in text.split("~"):
                         if part[1:2] == "§" and number_kind(part[2:]):
-                            seen[part[2:], part[0]] += 1
-        return dict(seen)
+                            n, whole = seen.get((part[2:], part[0]), (0, 0))
+                            seen[part[2:], part[0]] = n + 1, whole + round(length)
+        return seen
     spans, weight = _cluster_jobs(L, clusters, TILES_A_JOB)
     if workers > 1 and len(spans) > 1:
         from .memory import run_forked
         parts = run_forked(some, spans, workers, size=lambda span: sum(weight[span[0]:span[1]]) << 14)
     else:
         parts = [some((0, len(clusters)))]
-    numbers, kinds = defaultdict(Counter), defaultdict(Counter)
+    numbers, kinds, lengths = defaultdict(Counter), defaultdict(Counter), Counter()
     for part in parts:                      # in the clusters' order: a letter counted first stays first
-        for (number, letter), n in part.items():
+        for (number, letter), (n, length) in part.items():
             numbers[number][letter] += n
             kinds[number_kind(number)][letter] += n
+            lengths[number] += length
     out = {kind: c.most_common(1)[0][0] for kind, c in kinds.items()}
+    e_first = _e_numbers_first(lengths)
     for number, c in numbers.items():
-        letter = c.most_common(1)[0][0]
-        if letter != out[number_kind(number)]:
+        letter, kind = c.most_common(1)[0][0], number_kind(number)
+        its_own = e_first if kind == "E" else letter != out[kind]
+        if its_own:
             out[number] = letter
     return out
+
+
+def _e_numbers_first(lengths: dict) -> bool:
+    """Whether the original writes the E number of a road that has a national one too, from
+    {number: length of its lines}. Where it does, the lines of an E number are 5 to 20
+    times as long as those of another number (Lithuania 358 km against 37); elsewhere an E
+    number stands only on pieces without another (Czechia 3 km against 45; Luxembourg 9
+    against 13, the closest)."""
+    e, other = ([n for number, n in lengths.items() if (number_kind(number) == "E") == want] for want in (True, False))
+    return sum(e) * len(other) > 2 * sum(other) * len(e)
 
 
 class Area:
@@ -313,7 +333,7 @@ def segments(roads: list, shields: dict) -> list:
         raw = tags.get("name") if tags else None
         if raw not in names:
             names[raw] = (display_text(raw) if raw else None) or None
-        ref = tags.get("ref") if tags else None
+        ref = (tags.get("ref"), tags.get("int_ref")) if tags else None
         if ref not in numbers:
             numbers[ref] = tuple(road_numbers(tags, shields))
         ramp = bool(at.ramp) or str((tags or {}).get("highway", "")).endswith("_link")
@@ -326,13 +346,14 @@ def _even_categories(segs: list) -> list:
     """A numbered road in one category along its whole length: the category most of its
     length has, where a piece has a lower one. (The classes of rebuilt tiles change along
     a road where a piece has no old road under it; on the overview layers that would be a
-    gap.)"""
+    gap.) A road that is mostly motorway, as many an E road, lifts its other pieces to
+    category 1 only: they are no motorway, and every layer has category 1."""
     length = defaultdict(Counter)
     for a, b, cat, bits, sign, name, numbers, roundabout, ramp, extra in segs:
         if not ramp:
             for n in numbers:
                 length[n][cat] += math.hypot(b[0] - a[0], b[1] - a[1])
-    usual = {n: c.most_common(1)[0][0] for n, c in length.items()}
+    usual = {n: max(1, c.most_common(1)[0][0]) for n, c in length.items()}
     out = []
     for s in segs:
         best = min([s[2]] + [usual[n] for n in s[6] if n in usual and not s[8]])
@@ -620,7 +641,7 @@ class Segments:
                 d = math.hypot(bx[i] - ax[i], by[i] - ay[i])
                 for n in self.number_sets[k]:
                     length[n][cat[i]] += d
-        usual = {n: c.most_common(1)[0][0] for n, c in length.items()}
+        usual = {n: max(1, c.most_common(1)[0][0]) for n, c in length.items()}
         lowest = [min([8] + [usual[n] for n in numbers if n in usual]) for numbers in self.number_sets]
         for i, k in enumerate(self.numbers):
             if k and not flags[i] & 2 and lowest[k] < cat[i] != 7:
@@ -641,7 +662,7 @@ def packed_segments(roads, shields: dict) -> Segments:
         raw = tags.get("name") if tags else None
         if raw not in names:
             names[raw] = (display_text(raw) if raw else None) or None
-        ref = tags.get("ref") if tags else None
+        ref = (tags.get("ref"), tags.get("int_ref")) if tags else None
         if ref not in numbers:
             numbers[ref] = tuple(road_numbers(tags, shields))
         ramp = bool(at.ramp) or str((tags or {}).get("highway", "")).endswith("_link")

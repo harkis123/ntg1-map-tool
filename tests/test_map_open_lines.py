@@ -105,6 +105,15 @@ class PackedTests(unittest.TestCase):
         self.assertEqual(list(packed), gc._even_categories(segs))
         self.assertNotEqual(list(packed), segs)
 
+    def test_an_ordinary_piece_of_a_motorways_number_is_no_motorway(self):
+        piece = lambda x, y, cat, ramp=False: ((x, 0), (y, 0), cat, 0, 0, None, (("¸", "E85"),), False, ramp, False)
+        segs = [piece(0, 9000, 0), piece(9000, 9500, 1), piece(9500, 9900, 3), piece(9900, 9950, 3, ramp=True),
+                piece(9950, 9990, 7)]
+        self.assertEqual([s[2] for s in gc._even_categories(segs)], [0, 1, 1, 3, 7])
+        packed = gc.Segments(segs)
+        packed.even_categories()
+        self.assertEqual(list(packed), gc._even_categories(segs))
+
     def test_chains_are_the_lists(self):
         for seed in range(6):
             segs = self.town(seed, 300 + 250 * seed)

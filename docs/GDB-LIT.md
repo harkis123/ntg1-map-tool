@@ -561,7 +561,8 @@ attribute word, pair words, OSM tags):
   category 0. A numbered road is drawn in one category along its whole
   length, the one most of its length has: where a piece of the rebuilt
   tile has no old road under it, its class comes from a template and can
-  differ, and on the overview layers that would be a gap.
+  differ, and on the overview layers that would be a gap. A number that is
+  mostly on motorway (A1, E85) lifts its other pieces to category 1 only.
 - **Lines.** Built links are joined end to end; a line runs on through a
   junction where two ends of its kind (category, tunnel or bridge, name,
   numbers) meet, and at a fork of more than two the straightest pair runs
@@ -645,6 +646,18 @@ road).
   letter to the sign type (HU 21.090, file offset `58A5C0`, read from the
   file, not seen on a unit) `¸`, `¹`, `º` and the space have one type, 0;
   `1` has type 66, a plate of another shape.
+- **A road with an E number and a national one shows one of them, and which
+  one depends on the country.** Compared on the links that carry both (their
+  list words) with the line drawn there: the E number on all of them in
+  Denmark, Estonia, Latvia, Lithuania, Norway and Sweden and on Belgium's
+  motorways; the national one on 78 % in Bulgaria and on 99 to 100 % in
+  Czechia, Finland, Hungary, Luxembourg, Romania and Slovakia, where an E
+  number stands only on pieces without another. `shield_letters` tells the
+  two apart by the length of an E number's lines against another number's (km
+  on layer 0: Lithuania 358 and 37, Latvia 277 and 45, Estonia 192 and 38;
+  Luxembourg 9 and 13, Bulgaria 48 and 131, Czechia 3 and 45), and
+  `road_numbers` prefers the E numbers that the original has there (not
+  Belgium's E46, whose roads show `N89`). OSM has them in `int_ref`.
 
 | Country | Shield letters on V19 |
 |---|---|
@@ -730,8 +743,8 @@ Checked (Dec 12–13, on the build Mac):
 
 Open: the route reference tables (above), the side records (a rebuilt
 road has none; the original has one on most main roads),
-the `0x100000` bit on some ramps, E-road numbers (`int_ref`), one line
-for a motorway from layer 1 up, areas, labels and POI points from OSM.
+the `0x100000` bit on some ramps, one line for a motorway from layer 1 up,
+areas, labels and POI points from OSM.
 
 ## LIT container and directories
 
