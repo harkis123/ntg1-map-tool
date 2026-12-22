@@ -427,6 +427,7 @@ class StreetTests(unittest.TestCase):
                 ("SENAJI", "Divu iela", (x + 900, y - 900), (1,)),
                 ("SENAJI", "Divu iela", (x + 900, y + 1500), (2,)),
                 ("MALAJI", "Lauku iela", (x - 4000, y - 400), (31, 33)), ("MALAJI", "Lauku iela", (x - 4000, y + 500), (32,)),
+                ("SENAJI", "Neretas iela", (x + 300, y - 900), (992,)),                   # far from its street
                 ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)),
                 ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,)),
                 ("KATRAJI", "Miera iela", by("MIERA IELA", 60, 30), (993,)),
@@ -510,7 +511,7 @@ class StreetTests(unittest.TestCase):
         """And the village 3.5 km away gets one of its own."""
         spot, had = self.was["NERETAS IELA"]
         old, new = self.streets("SENAJI")["NERETAS IELA"], self.streets("JAUNAJI")["NERETAS IELA"]
-        self.assertEqual((len(old), self.numbers(old)), (1, [had | {991}]))
+        self.assertEqual((len(old), self.numbers(old)), (1, [had | {991, 992}]))
         self.assertLess(lp.distance_m(self.place(old[0]), spot), 40)
         self.assertEqual(self.numbers(new), [{5, 7}])
         self.assertLess(lp.distance_m(self.place(new[0]), self.at["JAUNAJI"]), 40)
@@ -583,7 +584,8 @@ class StreetTests(unittest.TestCase):
 
     def test_a_record_of_the_disc_far_from_its_street(self):
         """It is put on the road of the name: the street of KATRAJI has its houses 60 m from the
-        record and its road through it; NERETAS IELA too. None stands off its road."""
+        record and its road through it. NERETAS IELA has a house 900 m from its road, and
+        stays where the street is."""
         for name, street in (("KATRAJI", "MIERA IELA"), ("SENAJI", "NERETAS IELA")):
             record = self.streets(name)[street][0]
             self.assertLess(lp.distance_m(self.place(record), self.was[street][0]), 40)

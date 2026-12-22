@@ -1199,6 +1199,7 @@ class Stage:
         self.fresh = []                         # [(name, new record, position, names that cross it)]
         self.houses, self.old_records = _Houses(homes, self.atlas.settlements), {}
         self.stands = {}                        # id(record) -> (it, {number: its house}, the ranges it had)
+        nearest = {}                            # id(record) -> (metres to the roads of its street, the point there, its name, it)
         self.abroad = set()                     # ids of the disc's records on a street where no place of theirs has houses
         home = self._homes(homes)
         self.lived = set(home) | {i for i, st in enumerate(self.atlas.settlements) if st.numbers}
@@ -1221,6 +1222,13 @@ class Stage:
             for t, houses, near in self._shared_out(self._street_key(text), st, theirs):
                 self._enter_street(t, text, on, houses or [(p, 0) for p in st["points"]], near, st["crossing"])
                 count["streets_of_settlements"] += 1
+                for name, r, pos in near:
+                    off, spot = _nearest_on(st["segments"], pos)
+                    if id(r) not in nearest or off < nearest[id(r)][0]:
+                        nearest[id(r)] = off, spot, name, r
+        for off, spot, name, r in nearest.values():
+            if off > STREET_M:
+                self._put(name, r, spot)
         # houses far from any road of their street's name: the settlement's own street of the
         # name near them takes them, else they are a street on the road nearest to them
         rest = defaultdict(list)
@@ -1359,7 +1367,6 @@ class Stage:
         more for houses farther than ``PLACE_M`` from all (a street of the original has several
         records too). ``crossing``: the names that cross it, as ``normalize_name`` has them."""
         from .lit_update import _numbers
-        near = [(name, r, self._on_its_road(name, r, pos, on)) for name, r, pos in near]
         for name, r, pos in near:
             self._take(t, name, r, pos)
         have = set().union(*[_numbers(r) or () for _, r, _ in near])
@@ -1368,19 +1375,18 @@ class Stage:
         near = near + [self._new_street(t, text, on(_middle(some)), crossing) for some in _groups(far)]
         self._add_numbers(houses, near)
 
-    def _on_its_road(self, name: str, r, pos, on) -> tuple:
-        """The position of a record, which is on the roads of its street (``on``) from now on:
-        the unit looks for the street in the routing tile around it, and found none that was
-        more than 150 m away (of 192 addresses; none was missed within 100 m)."""
-        spot = on(pos)
-        if not STREET_M < distance_m(spot, pos) <= PLACE_M:
-            return pos
+    def _put(self, name: str, r, spot) -> None:
+        """A street record of the disc at ``spot``, on the roads of its street: the unit looks
+        for the street in the routing tile around the record, and found none that was more than
+        150 m away (of 192 addresses; none was missed within 100 m)."""
         self.book.lift(r)
         self.book.set(r, 34, 0, spot)
+        t = self.owner.get(id(r))
+        for place in (t, t.commune) if t is not None else ():
+            self.book.widen(place.record, [spot])
         key = self._street_key(name)
         self.known[key] = [(c, text, x, spot if x is r else at) for c, text, x, at in self.known[key]]
         self.count["records_put_on_their_road"] += 1
-        return spot
 
     def _roads_at(self, point) -> tuple:
         """The nearest road to a house and the nearest one without a name: (metres, the point
