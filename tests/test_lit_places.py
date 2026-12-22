@@ -60,6 +60,31 @@ class LayoutTests(unittest.TestCase):
                         self.assertEqual(len({a for a, z in pages if a <= of[-1] and of[0] < z}), 1)
 
 
+class RangeTests(unittest.TestCase):
+    """The ranges of a street record's house numbers (a unit of y is a metre here)."""
+
+    def test_a_range_stays_near_its_first_house(self):
+        houses = {n: (0, y) for n, y in ((1, 0), (3, 30), (5, 55), (7, 90), (9, 120), (13, 130), (2, 10), (4, 500))}
+        self.assertEqual(lp.short_ranges(houses, []), [(2, 2, 2), (4, 4, 2), (1, 5, 2), (7, 9, 2), (13, 13, 2)])
+
+    def test_numbers_that_no_house_has(self):
+        """They keep the disc's ranges; one that two of its ranges have is in the first."""
+        self.assertEqual(lp.short_ranges({3: (0, 0), 9: (0, 0)}, [(1, 11, 2), (20, 23, 1), (5, 13, 2)]),
+                         [(3, 3, 2), (9, 9, 2), (1, 1, 2), (5, 7, 2), (11, 11, 2), (20, 23, 1), (13, 13, 2)])
+
+    def test_no_more_of_them_than_the_original_has(self):
+        houses = {2 * k + 1: (0, 100 * k) for k in range(300)}
+        ranges = lp.short_ranges(houses, [(2, 40, 2)])
+        self.assertLessEqual(sum(1 if a == b else 2 for a, b, _ in ranges), lp.MOST_ITEMS)
+        self.assertEqual({n for a, b, step in ranges for n in range(a, b + 1, step)}, set(houses) | set(range(2, 41, 2)))
+
+    def test_as_they_are_written(self):
+        from ntg1.lit_country import range_struct
+        from ntg1.lit_records import house_numbers
+        read = house_numbers(range_struct([(20, 23, 1), (1, 5, 2), (8, 8, 2), (2, 6, 2)]))
+        self.assertEqual([(a, b, step if a != b else 0) for a, b, step in read], [(1, 5, 2), (2, 6, 2), (8, 8, 0), (20, 23, 1)])
+
+
 class ExtractTests(unittest.TestCase):
     def test_area(self):
         ring = [(0, 0), (4000, 0), (4000, 3000), (2000, 1000), (0, 3000), (0, 0)]       # a notch from above
@@ -556,8 +581,16 @@ class StreetTests(unittest.TestCase):
         x, y = self.at["MALAJI"]
         self.assertLess(lp.distance_m(self.place(record), (x, y - 420)), 5)
 
+    def test_a_record_of_the_disc_far_from_its_street(self):
+        """It is put on the road of the name: the street of KATRAJI has its houses 60 m from the
+        record and its road through it; NERETAS IELA too. None stands off its road."""
+        for name, street in (("KATRAJI", "MIERA IELA"), ("SENAJI", "NERETAS IELA")):
+            record = self.streets(name)[street][0]
+            self.assertLess(lp.distance_m(self.place(record), self.was[street][0]), 40)
+        self.assertGreater(self.stats["number_items"], 0)
+
     def test_a_village_of_farms_without_street_names(self):
-        """Its record is on the road at the centre, if a house is near, else beside a house."""
+        """Its record is on the road beside the house that is nearest to the centre."""
         for name, (x, y), off in (("TOLIMAJI", self.farms[0], 950), ("ARTIMAJI", self.farms[1], 10)):
             record, = self.streets(name)[name]
             self.assertEqual(self.numbers([record]), [{1, 2, 3}])

@@ -452,15 +452,19 @@ def house_struct(numbers) -> Optional[Struct]:
             if start is not None:
                 runs.append((start, prev))
             start = prev = n
-    runs.sort()
+    return range_struct((a, b, 2) for a, b in runs)
+
+
+def range_struct(ranges) -> Struct:
+    """Structure 4098 for ranges (first, last, step) of house numbers, sorted by start."""
     items = []
-    for a, b in runs:
+    for a, b, step in sorted(ranges):
         if a == b:
             items.append([Field(139, 0, 0), Field(515, 0, a << 2)])
         else:
-            kind, n = (1, a // 2) if a % 2 == 0 else (2, (a - 1) // 2)
+            kind, n, more = (3, a, b - a) if step == 1 else (1 + a % 2, a // 2, (b - a) // 2)
             items.append([Field(139, 0, 0), Field(515, 0, (n << 2) | kind)])
-            items.append([Field(139, 0, 0), Field(515, 0, (b - a) // 2)])
+            items.append([Field(139, 0, 0), Field(515, 0, more)])
     return Struct(4098, [Field(89, 0, 0), Field(88, 0, 0)], items)
 
 
