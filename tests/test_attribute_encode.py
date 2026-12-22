@@ -232,6 +232,39 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(ae.inherit(0x60096028, (0, 0x80), link(direction="forward"), {}), 0x60096028)      # OSM says nothing
         self.assertEqual(ae.inherit(0x4200556A, (0, 0x80), link(direction="forward"), {"highway": "motorway_link"}) & 0x3FFF, 0x4200556A & 0x3FFF)
 
+        # one road again: with several lanes a wide one, else a plain one
+        both = dict(trunk, oneway="no")
+        self.assertEqual(kind(ae.inherit(0x2002248A, (), link(), both)), (2, 0, 3))
+        self.assertEqual(kind(ae.inherit(0x20002C8A, (), link(), both)), (4, 0, 1))
+        self.assertEqual(kind(ae.inherit(0x220B0882, (), link(direction="forward"), {"highway": "secondary", "oneway": "yes"})), (2, 0, 1))
+
+    def test_a_wide_road(self):
+        """Three lanes and more: V19 has bit 17 on two-way roads of kind 2, not on plain ones; and
+        a car park's kind (6) on roads of classes 5 and 6 alone, a kind 7 nowhere."""
+        kind = lambda w: (w >> 10 & 7, w >> 16 & 3)
+        wide = {"highway": "secondary", "lanes": "4"}
+        self.assertEqual(kind(ae.encode(link(), wide)[0]), (2, 3))
+        self.assertEqual(kind(ae.encode(link(direction="forward"), dict(wide, oneway="yes"))[0]), (4, 0))
+        self.assertEqual(kind(ae.encode(link(), dict(wide, lanes="2"))[0]), (4, 1))
+        for highway, cls, want in (("trunk", 2, 4), ("service", 6, 6)):
+            t = ae.Templates.learn([(link(), {"highway": highway}, 0x00011800 | cls, ())] * 9)
+            self.assertEqual(kind(ae.encode(link(), {"highway": highway}, t)[0])[0], want, highway)
+        t = ae.Templates.learn([(link(ramp=True), {"highway": "primary_link"}, 0x00011C02, ())] * 9)
+        self.assertEqual(kind(ae.encode(link(ramp=True), {"highway": "primary_link"}, t)[0])[0], 5)
+
+    def test_the_mark_of_a_pedestrian_zone(self):
+        """V19 has it on links closed to cars alone (7,866 of 7,866)."""
+        for direction, want in (("both", 0x2), ("closed", 0x6)):
+            self.assertEqual(ae.pair_words(link(unpaved=True, direction=direction), (0x6, 0))[0], want)
+
+    def test_an_open_road_never_inherits_a_closed_link(self):
+        """A street that was being built in 2017, or a footpath, is closed on the disc."""
+        closed = 0x010010FF
+        for tags in ({"highway": "residential"}, {"highway": "service"}, {"highway": "trunk_link"}):
+            self.assertEqual([ae.may_inherit(tags, (), closed), ae.may_inherit(tags, (), 0x010010EC)], [False, True], tags)
+        for tags in ({"highway": "residential", "access": "no"}, {"highway": "service", "motor_vehicle": "private"}, None):
+            self.assertTrue(ae.may_inherit(tags, (), closed), tags)
+
     def test_templates_do_not_learn_a_main_road_from_a_link_far_below_it(self):
         # the only motorway of the tile was opened after 2017: the disc links under it are
         # the building site's (class 6, slow); elsewhere a few pieces of a real motorway

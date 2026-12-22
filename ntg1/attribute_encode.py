@@ -101,8 +101,11 @@ def field_bits(link, tags: dict, cls: Optional[int] = None) -> int:
     if link.direction == "both" or link.dual_carriageway:
         w |= 0x10000
     lanes = _lanes(tags)
-    if lanes is not None and lanes >= 3:
-        w |= 0x20000
+    if lanes is not None and lanes >= 3:    # bit 17: carriageways, slip roads and two-way roads of kind 2 (bits 12-10)
+        if link.dual_carriageway or link.ramp:
+            w |= 0x20000
+        elif link.direction == "both":
+            w = w & ~0x1000 | 0x20800
     kmh = _kmh(tags)
     if kmh is not None and kmh >= 110:
         w |= 0x80000
@@ -119,7 +122,8 @@ def pair_words(link, template: Optional[tuple] = None, cls: int = CLOSED_CLASS) 
     if not (link.roundabout or link.tunnel or link.bridge or unpaved or link.ramp):
         return ()
     w0, w1 = (template or (0, 0))
-    w0 &= ~(0x100 | 0x800 | 0x400 | 0x2) & 0x7FFF
+    # (bit 2, the pedestrian zone's, is on closed links alone: V19 7,866 of 7,866)
+    w0 &= ~(0x100 | 0x800 | 0x400 | 0x2 | (0 if link.direction == "closed" else 0x4)) & 0x7FFF
     w1 &= ~0x80 & 0x7FFF
     w0 |= (0x100 if link.roundabout else 0) | (0x800 if link.tunnel else 0) | \
         (0x400 if link.bridge else 0) | (0x2 if unpaved else 0)
@@ -203,7 +207,9 @@ def encode(link, tags: dict, templates: Optional[Templates] = None, lst: tuple =
             import copy
             link = copy.copy(link)
             link.speed_category = speed
-    word = road_kind(field_bits(link, tags, k[0]) | (rest & ~SET_BY_FIELDS), link, tags, one_way=True)
+    # bit 11 with 12 is a car park's road: on V19 none above class 5 is of this kind, and none of kind 7
+    kind = 0x800 if k[0] < CLOSED_CLASS - 1 or link.ramp else 0
+    word = road_kind(field_bits(link, tags, k[0]) | (rest & ~(SET_BY_FIELDS | kind)), link, tags, one_way=True)
     pair = pair_words(link, templates.pairs.get(k) if templates else None, k[0])
     if pair:
         word |= 0x40000000
@@ -771,6 +777,10 @@ def may_inherit(tags: dict, pair: tuple, word: Optional[int] = None) -> bool:
     of class 6), and one such piece cuts the road out of its class network
     (docs/LONG-ROUTES.md).
 
+    Nor does any road that OSM does not restrict take the word of a link closed to cars:
+    streets that were not built or were footpaths in 2017 stayed closed (Lithuania: 480
+    pieces of residential streets, 31 km, and three slip roads).
+
     Nor does a service road or a track take the word of a through road (routing class
     0-3): the stub that is left of a road moved to a new junction, or a parking lane
     beside a main road, would get the main road's class, road numbers and street name,
@@ -782,6 +792,8 @@ def may_inherit(tags: dict, pair: tuple, word: Optional[int] = None) -> bool:
         return False
     if word is None:
         return True
+    if tags and word & 0x18 == 0x18 and not restricted(tags):
+        return False
     if (tags or {}).get("highway") in MINOR_HIGHWAYS and word & 7 <= THROUGH_CLASS:
         return False
     if str((tags or {}).get("highway", "")).endswith("_link"):
@@ -846,7 +858,7 @@ def road_kind(word: int, link, tags: dict, one_way: bool = False) -> int:
     trunk or primary road is a carriageway of such a road: on V19 (Lithuania) four of five are."""
     highway, kind = (tags or {}).get("highway", ""), word >> 10 & 7
     if highway == "motorway":
-        return word & ~0x1C00 | 0x12000
+        return word & ~0x21C00 | 0x12000
     if highway.endswith("_link"):
         return word | 0x1000 if kind == 1 and not word & 0x2000 else word
     if kind == 0:
@@ -871,6 +883,10 @@ def inherit(word: int, pair: tuple, link, tags: dict) -> int:
         # bit 16 stays on motorways and on roads with several lanes and no divider (kinds 0 and 2)
         both = link.direction == "both" or link.dual_carriageway or word >> 10 & 7 in (0, 2)
         word = (word & ~0x10000) | (0x10000 if both else 0)
+        if link.direction == "both" and word & 0x2000 and tags.get("highway") != "motorway":
+            word = word & ~0x3C00 | (0x800 if word & 0x20000 else 0x1000)       # one road again, without a divider
+        elif link.direction != "both" and word >> 10 & 7 == 2:
+            word &= ~0x20000
     if _kmh(tags) is not None:
         word = (word & ~0xE0) | ((max(1, min(8, link.speed_category)) - 1) << 5)
     return road_kind(word, link, tags, two_way and bool(word & 0x18)) if "highway" in tags else word
