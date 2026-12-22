@@ -683,6 +683,11 @@ road on a link of the disc still keeps the link's names; for the others:
    road: the disc names the roads of such villages after them as well
    (`TREIGIU KAIMAS`), a few of them. In `LT05`, `LT08` and `LT09` 94 % of
    the houses with a place and no street stand beside such a road.
+   So does the road beside a house whose street has no road within 300 m
+   (`street_records.roads_by_houses`), also a road with a name of its own, which
+   then has both: new quarters whose streets are only `highway=proposed`, and
+   farms on a drive of their own; 47,000 of Lithuania's 1,085,000 addresses. At
+   most three names a road; on V19 a link has up to ten.
 6. Records of one name whose roads meet are pieces of one street and name
    each other in the auxiliary table, as on the disc (3,767 of 3,777
    records in Lithuania); not where a street has a piece in another tile

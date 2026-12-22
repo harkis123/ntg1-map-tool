@@ -1213,7 +1213,18 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             village = street_records.village_roads(ohn.place_points(osm), minor, {lid for lid, name in called.items() if name})
             called.update(village)
             report["village_roads"] = len(village)
-        link_names, additions = streets.assign({lid: roads[lid] + (called[lid], i["names"]) for lid, i in nt.link_info.items()}, exact, houses)
+        asked = {lid: roads[lid] + (called[lid], i["names"]) for lid, i in nt.link_info.items()}
+        if exact:                       # houses without a road of their street: the road beside them has its name as well
+            named = collections.defaultdict(dict)
+            for lid, (_, _, name, had) in asked.items():
+                for word in ([streets.word(name)] if name else []) + [streets.word(old_recs[i].text) for i in had if streets.is_street(i)]:
+                    named[word][lid] = None
+            beside = street_records.roads_by_houses(houses, roads, named, streets.word, minor)
+            asked.update({(lid, street): roads[lid] + (street, []) for lid, some in beside.items() for street in some})
+            report["roads_by_houses"] = sum(map(len, beside.values()))
+        link_names, additions = streets.assign(asked, exact, houses)
+        for key in [k for k in link_names if k not in roads]:       # (road, street): one more name of the road
+            link_names[key[0]] += [n for n in link_names.pop(key) if n not in link_names[key[0]]]
         report["streets_given"] = dict(streets.counts)
     else:
         mmi, old_recs, link_names, additions = None, [], {lid: [] for lid in nt.link_info}, []
@@ -2036,7 +2047,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 13          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run, 13: motorways and carriageways as OSM has them, no pair words from a few links of a kind
-LAYOUT_VERSION = 18         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges
+LAYOUT_VERSION = 19         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

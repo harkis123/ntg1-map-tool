@@ -63,6 +63,7 @@ STREET, VILLAGE, TOWN = 11, 9, 8        # low byte of a name's class
 VILLAGE_M = 200.0
 AROUND_M = 6000.0                       # a street lies in a place that its houses name when one of the place's streets is this
                                         # near: so 99.9 % of V19's 19,109 Lithuanian streets with others in their place
+MOST_BESIDE = 3                         # names a road takes from houses; on V19 a link has up to 10 names, one in 700 has 4 or more
 MOST_NAMES = 1 << 15                    # of a tile (``xac_refs.rebuild_names``); the disc has 13,411 at most
 
 
@@ -156,6 +157,32 @@ def village_roads(points: list, roads: dict, named) -> dict:
         if off <= JOIN_M and ids[k] not in named:
             votes[ids[k]][place] += 1
     return {road: min(c, key=lambda p: (-c[p], p)) for road, c in votes.items()}
+
+
+def roads_by_houses(houses: list, roads: dict, named: dict, word, minor: dict) -> dict:
+    """{road: [streets]}: the streets a road is called after for the houses beside it, besides
+    the name it has. ``houses``: [((x, y), street, number, ...)] (``osm_house_numbers.
+    address_points``); ``roads``: {road: (a, b)}; ``named``: {word of a name: [its roads]};
+    ``word``: a name's word; ``minor``: the roads that may take a name.
+
+    Houses can stand where their street has no road within ``JOIN_M``: the street is still
+    ``highway=proposed`` in OSM and a track without a name leads to them (new quarters), or
+    they are farms on a drive of their own. So with 47,000 of Lithuania's 1,085,000
+    addresses. The nearest road, within ``JOIN_M``, takes the name, for the number to have a
+    road there. Of several streets a road takes those with most houses, ``MOST_BESIDE`` at most."""
+    if not houses or not minor:
+        return {}
+    ends = {p: p for r in roads.values() for p in r}
+    alone = [h for h, best in zip(houses, nearest_links(houses, ends, roads, named, lambda name: [word(name)])) if best is None]
+    ids, votes = list(minor), collections.defaultdict(collections.Counter)
+    beside, near = near_to(minor.values()), None
+    for (x, y), street, *_ in alone:
+        if beside((x, y)):              # else a house of a neighbour tile
+            near = near or _Near([minor[i] for i in ids])
+            k, off = near(x, y)
+            if off <= JOIN_M:
+                votes[ids[k]][street] += 1
+    return {road: sorted(c, key=lambda s: (-c[s], s))[:MOST_BESIDE] for road, c in votes.items()}
 
 
 def _pairs(at: dict) -> set:

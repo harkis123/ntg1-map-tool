@@ -307,6 +307,19 @@ class VillageRoadTests(unittest.TestCase):
         self.assertEqual(sr.village_roads(houses[1:3], roads, ()), {1: "Treigiai"})          # one house each: by the name
         self.assertEqual((sr.village_roads([], roads, ()), sr.village_roads(houses, {}, ())), ({}, {}))
 
+    def test_the_road_beside_houses_whose_street_has_none(self):
+        roads = {1: road(0, 0, 400, 0), 2: road(400, 0, 800, 0), 3: road(0, 1000, 400, 1000), 4: road(3000, 0, 3400, 0)}
+        named = {"LIEPU": [1], "PUSU": [2], "KLEVU": [4]}
+        house = lambda east, north, street, number=1: (at(east, north), street, number, "Alfa")
+        beside = lambda houses, minor=roads: sr.roads_by_houses(houses, roads, named, str.upper, minor)
+        # a street with its own road within 300 m, though another is nearer; without one, the nearest road, with or without a name
+        self.assertEqual(beside([house(600, 40, "liepu"), house(200, 950, "klevu"), house(700, 60, "klevu")]), {3: ["klevu"], 2: ["klevu"]})
+        self.assertEqual(beside([house(200, 1290, "klevu"), house(200, 1310, "klevu"), house(9000, 9000, "klevu")]), {3: ["klevu"]})
+        many = [house(200, 1020, s, n) for s, ns in (("a", (1,)), ("b", (1, 2, 3)), ("c", (1, 2)), ("d", (5,))) for n in ns]
+        self.assertEqual(beside(many), {3: ["b", "c", "a"]})                # MOST_BESIDE of them, by their houses
+        self.assertEqual(beside(many, {1: roads[1]}), {})                   # a motorway takes none
+        self.assertEqual((beside([]), beside(many, {})), ({}, {}))
+
 
 class PiecesOfOneStreetTests(unittest.TestCase):
     """The auxiliary table: a street that runs through two places has a record in each."""
@@ -469,6 +482,10 @@ class BuildTests(unittest.TestCase):
         new(None, 1300, -3200, "3", place="Mizarai", city="Mizarai")
         for east, north, number in ((4600, -5500, "4"), (4600, -5500, "22"), (-100, -5640, "22")):      # KRANTO GATVE's two ends
             node(cls.at(east, north), housenumber=number, street="Kranto g.", city="Viečiūnai")
+        # a street that is only planned: a road without a name, and one of another name, lead to its houses
+        new(None, -2500, -3200)
+        node(cls.at(-2350, -3180), housenumber="9", street="Naujakurių g.", city="Grūtas")
+        node(cls.at(200, -4150), housenumber="15", street="Takelio g.", city="Kitasodė")
         cls.report = {}
         with style_for("LT07"):
             made, _ = ox.build(disc, tile, osm, ox.tile_sides(disc, tile), report=cls.report, own_only=True)
@@ -527,6 +544,16 @@ class BuildTests(unittest.TestCase):
         name = "MIZARAI", "VIECIUNAI"
         self.assertEqual([set(l) for l in self.on[name]], [{self.at(1300, -3200), self.at(1600, -3200)}])
         self.assertEqual((list(self.lived[name]), self.report["village_roads"]), ([3], 1))
+
+    def test_houses_whose_street_has_no_road(self):
+        """The road beside them has the street's name, as its only one or as one more."""
+        for text, number, (east, north), own in (("NAUJAKURIU GATVE", 9, (-2500, -3200), False), ("TAKELIO GATVE", 15, (0, -4180), True)):
+            (name,) = [n for n in self.names if n[0] == text]
+            line = {self.at(east, north), self.at(east + 300, north)}
+            self.assertEqual([set(l) for l in self.on[name]], [line], text)
+            self.assertEqual({n: [set(l) for l in ls] for n, ls in self.lived[name].items()}, {number: [line]}, text)
+            self.assertEqual(line in [set(l) for l in self.on["BERZU GATVE", "VIECIUNAI"]], own, text)
+        self.assertEqual(self.report["roads_by_houses"], 2)
 
     def test_a_record_of_two_streets_has_the_numbers_of_both(self):
         """KRANTO GATVE of VIECIUNAI, two parts on the disc, 500 m apart: the disc has a 4 on the west one, OSM one
