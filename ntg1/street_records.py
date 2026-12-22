@@ -147,19 +147,22 @@ class Records:
     def is_street(self, i: int) -> bool:
         return self.kind[i] == STREET
 
-    def meeting(self, names: dict, ends: dict, texts: list) -> list:
-        """[(i, j)]: the street records of one text whose roads meet, by what ``names``
-        ({road: [name IDs]}) and ``ends`` ({road: (node, node)}) say, and did not on the
-        disc: pieces of one street, which the disc ties to each other (3,767 of 3,777 in
-        Lithuania; ``name_order.with_pieces``). ``texts``: of all records, the new ones
-        included."""
+    def meeting(self, names: dict, ends: dict, texts: list) -> tuple:
+        """The street records whose roads meet, by what ``names`` ({road: [name IDs]}) and
+        ``ends`` ({road: (node, node)}) say, and did not on the disc. [(i, j)] of one text:
+        pieces of one street, which the disc ties to each other (3,767 of 3,777 in
+        Lithuania; ``name_order.with_pieces``). {i} that meet one of another text: streets
+        with a crossing (``name_order.with_street_bits``). ``texts``: of all records, the
+        new ones included."""
         at = collections.defaultdict(set)
         for road, ids in names.items():
             for i in ids:
                 if i >= len(self.records) or self.is_street(i):
                     for node in ends[road]:
                         at[node].add(i)
-        return sorted((i, j) for i, j in _pairs(at) - self.met if texts[i] == texts[j])
+        new = _pairs(at) - self.met
+        return (sorted((i, j) for i, j in new if texts[i] == texts[j]),
+                {k for i, j in new if texts[i] != texts[j] for k in (i, j)})
 
     def ids(self, name: str) -> list:
         """Every record that a street of this name can have (in all places): those of its key,
@@ -247,7 +250,7 @@ class Records:
             like, street = new[(text, place)]
             model = self.records[like if like is not None else 0]
             i = len(self.records) + len(added)
-            added.append(NameRecord(text, model.row, False, None, None, (model.parent & ~NO_PARENT) | place))
+            added.append(NameRecord(text, model.row, False, None, None, place))
             self._add(i, self.key(roads[street[0]][2]), text)
             for road in street:
                 names[road].append(i)

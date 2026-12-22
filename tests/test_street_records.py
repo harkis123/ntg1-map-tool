@@ -9,7 +9,7 @@ from ntg1 import osm_house_numbers as ohn
 from ntg1 import street_records as sr
 from ntg1.latin import style_for
 from ntg1.model_osm import normalize_name
-from ntg1.name_order import NO_PARENT, NameRecord, with_pieces
+from ntg1.name_order import NO_PARENT, NameRecord, with_pieces, with_street_bits
 from ntg1.street_names import disc_text
 
 X0, Y0 = 1720000, 6120000               # native units, in Lithuania: 0.888 m to the east, 1.002 m to the north
@@ -119,8 +119,8 @@ class AssignTests(unittest.TestCase):
         names, added = self.assign({1: road(3000, 60, 3400, 60) + ("Klevų g.", []), 2: road(0, 60, 400, 60) + ("Klevų g.", []),
                                     3: road(400, 60, 500, 60) + ("Klevų gatvė", []), 4: road(0, 90, 400, 90) + (None, []),
                                     5: road(0, 99, 400, 99) + ("Ąžuolų tak.", [])})
-        self.assertEqual([(r.text, r.parent & NO_PARENT, r.row, r.parent >> 18) for r in added],
-                         [("AZUOLU TAKAS", VILLAGE_A, 3, 48), ("KLEVU GATVE", VILLAGE_A, 3, 48), ("KLEVU GATVE", VILLAGE_B, 4, 16)])
+        self.assertEqual([(r.text, r.parent, r.row) for r in added],
+                         [("AZUOLU TAKAS", VILLAGE_A, 3), ("KLEVU GATVE", VILLAGE_A, 3), ("KLEVU GATVE", VILLAGE_B, 4)])
         self.assertEqual(names, {1: [9], 2: [8], 3: [8], 4: [], 5: [7]})
         with style_for("LT"):
             self.assertEqual([self.r.ids(n) for n in ("Klevų g.", "KLEVU GATVE", "Liepų gatvė", "Pušų g.")], [[8, 9], [8, 9], [4, 5], []])
@@ -161,10 +161,19 @@ class PiecesOfOneStreetTests(unittest.TestCase):
         texts = [x.text for x in r.records] + ["LIEPU GATVE", "BETA"]       # two new ones: 8 and 9
         ends = {1: ("a", "b"), 2: ("b", "c"), 3: ("c", "d"), 4: ("x", "y"), 5: ("y", "z"), 6: ("d", "d")}
         names = {1: [4], 2: [6, 5], 3: [8], 4: [5], 5: [6], 6: [7, 9]}
-        self.assertEqual(r.meeting(names, ends, texts), [(4, 5), (5, 8)])   # 7 is the centre of a place, no street
-        self.assertEqual(r.meeting({1: [4], 4: [5]}, ends, texts), [])
-        met = records(own, [road(0, 0, 100, 0) + ([4],), road(100, 0, 200, 0) + ([5],)])        # as on the disc
-        self.assertEqual(met.meeting(names, ends, texts), [(5, 8)])
+        # 7 is the centre of a place, no street; 6 and 9 have names of their own and meet the others
+        self.assertEqual(r.meeting(names, ends, texts), ([(4, 5), (5, 8)], {4, 5, 6, 8, 9}))
+        self.assertEqual(r.meeting({1: [4], 4: [5]}, ends, texts), ([], set()))
+        met = records(own, [road(0, 0, 100, 0) + ([4],), road(100, 0, 200, 0) + ([5, 6],)])     # as on the disc
+        self.assertEqual(met.meeting(names, ends, texts), ([(5, 8)], {6, 8, 9}))
+
+    def test_what_a_record_says_of_its_street(self):
+        """Numbers by what the tile has now; a crossing also when the disc says so."""
+        recs = places() + [street("ALYVU GATVE", VILLAGE_A, bits=b) for b in (0, 16, 32, 48, 0)] + [street("ALPHA", VILLAGE_A, row=5, bits=0)]
+        new = with_street_bits(recs, CLASSES, {0, 4, 6, 9}, {2, 5, 8})
+        self.assertEqual([r.parent >> 18 for r in new[4:]], [16, 32, 48, 32, 32, 0])
+        self.assertEqual([r.parent & NO_PARENT for r in new], [r.parent & NO_PARENT for r in recs])
+        self.assertEqual(new[:4], recs[:4])
 
     def test_every_row_lists_the_whole_group(self):
         tile, value = 0x71F, lambda k, tile=0x71F: 0x80000000 | tile << 16 | k
@@ -199,6 +208,39 @@ class NumberTests(unittest.TestCase):
         self.assertEqual(found, {(7, 1): {"L": {1}, "R": set()}, (7, 2): {"L": {1}, "R": set()}})
         found, _ = ohn.place(points, nodes, links, {7: [1, 2]}, ids)            # one street: the nearer house
         self.assertEqual(found, {(7, 1): {"L": {1}, "R": set()}})
+
+
+class DiscTests(unittest.TestCase):
+    """The disc's own tiles, their street records said again from what the tile holds."""
+
+    @classmethod
+    def setUpClass(cls):
+        support.require_iso()
+        cls.disc = support.disc()
+
+    def test_the_bits_and_the_auxiliary_rows_of_a_street(self):
+        from ntg1 import name_order as no
+        from ntg1.geometry import GeometryDecoder
+        streets = 0
+        for code in ("LT07", "LT01", "LV00", "MO00"):
+            m = support.member("ED722_%s_1.xac" % code)
+            secs = {s.name: s for s in self.disc.inspect(m).sections}
+            ze, mmi, hn = (self.disc.read(m.offset + secs[n].offset, secs[n].size) for n in ("ZE-NAMEN", "ZE-NAMEN-MMI", "HAUSNUMMERN"))
+            recs, classes = no.read_parents(mmi[20:], no.read_names(ze[20:])), no.catalog(ze[20:])
+            number = int.from_bytes(self.disc.read(m.offset + 76, 2), "big")
+            own = {i for i, r in enumerate(recs) if classes[r.row] & 255 == 11}
+            streets += len(own)
+            self.assertEqual({i for i in own if recs[i].parent & no.HAS_NUMBERS}, no.house_numbered(hn), code)
+            g = GeometryDecoder.decode(self.disc, m)
+            xy = lambda i: (g.points[i].x, g.points[i].y)
+            r = sr.Records(recs, classes, [(xy(e.from_), xy(e.to), e.nameIDs) for e in g.edges if e.nameIDs], normalize_name, disc_text)
+            met = r.meeting({e.recordOffset: e.nameIDs for e in g.edges}, {e.recordOffset: (xy(e.from_), xy(e.to)) for e in g.edges},
+                            [x.text for x in recs])
+            self.assertEqual(met, ([], set()), code)        # nothing new meets
+            self.assertEqual(no.with_street_bits(recs, classes, no.house_numbered(hn), ()), recs, code)
+            rows = no.aux_table(mmi[20:])
+            self.assertEqual(sorted(no.with_pieces(rows, [], recs, number)), sorted(rows), code)
+        self.assertGreater(streets, 1000)
 
 
 if __name__ == "__main__":

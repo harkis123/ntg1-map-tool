@@ -1213,11 +1213,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     kept = None
     if half:
         used = {nid for names in link_names.values() for nid in names} | {pois[i]["cityNameID"] for i in poi_keep}
-        numbered = set()
-        if new_hn is not None:
-            count, t_off = unpack_from(">2I", new_hn, 24)
-            bounds = [int.from_bytes(new_hn[t_off + 3 * i:t_off + 3 * i + 3], "big") for i in range(count)]
-            numbered = {i for i in range(count - 1) if bounds[i + 1] > bounds[i] and i not in alias}
+        numbered = name_order.house_numbered(new_hn) - set(alias) if new_hn is not None else set()
         kept = name_order.with_dependants(all_recs, used | numbered, {a: t for a, t in alias.items() if t in numbered})
     perm = name_order.order(all_recs, kept)
     recs = name_order.renumber(all_recs, perm)
@@ -1241,14 +1237,16 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             if offs:
                 blocks_of[nid].add(bi)
     recs = name_order.with_trailers(recs, blocks_of)
+    if new_hn is not None:
+        new_hn = name_order.reorder_house_numbers(new_hn, perm)
     new_ze = new_mmi = None
     if named_tile:
         new_ze = _frame("ZE-NAMEN", xac_refs.rebuild_names(name_order.write_names(ze[20:], recs), by_block))
-        tied = streets.meeting(link_names, {lid: (l.a, l.b) for lid, l in nt.tile.links.items()}, [r.text for r in all_recs])
+        tied, crossing = streets.meeting(link_names, {lid: (l.a, l.b) for lid, l in nt.tile.links.items()}, [r.text for r in all_recs])
+        recs = name_order.with_street_bits(recs, name_order.catalog(ze[20:]), name_order.house_numbered(new_hn) if new_hn is not None else (),
+                                           {perm[i] for i in crossing})
         new_mmi = _frame("ZE-NAMEN-MMI", name_order.write_mmi(mmi[20:], recs, name_order.catalog(ze[20:]), perm,
                                                               tile_number, [(perm[i], perm[j]) for i, j in tied]))
-    if new_hn is not None:
-        new_hn = name_order.reorder_house_numbers(new_hn, perm)
 
     # POIs: nearest of the new links on the old one, else the nearest link; then the table
     # with the POIs that stay, its search trees under the places' new IDs (poi_table)
@@ -1936,7 +1934,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 10         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py)
+LAYOUT_VERSION = 11         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

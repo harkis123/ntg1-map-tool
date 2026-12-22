@@ -585,7 +585,7 @@ names are sorted and every holder of a name ID is renumbered:
 | Where | What |
 |---|---|
 | `ZE-NAMEN` | the order; tags (a place name's next variant, 2 bytes after the text); links per name |
-| `ZE-NAMEN-MMI` | parent per name (3 bytes: upper 6 bits kept, low 18 the parent); one tree per (group, root name), generated (`street_search_writer`); auxiliary rows (name, offset) and values ((0x8000 + tile number) << 16 + name ID: the same street here or in a neighbour) |
+| `ZE-NAMEN-MMI` | parent per name (3 bytes: low 18 the parent, upper 6 bits kept but for the two of a street, below); one tree per (group, root name), generated (`street_search_writer`); auxiliary rows (name, offset) and values ((0x8000 + tile number) << 16 + name ID: the same street here or in a neighbour) |
 | `HAUSNUMMERN` | record *i* is name *i*; alias records `00 nn` recomputed |
 | `LOCAL POIS` | each POI's city name ID (1 or 2 bytes); the place name ID of each search tree (`FBB1`) |
 | neighbour `ZE-NAMEN-MMI` | auxiliary values with our tile number (Monaco: 30 in `FR9E`) |
@@ -649,6 +649,25 @@ road on a link of the disc still keeps the link's names; for the others:
    each other in the auxiliary table, as on the disc (3,767 of 3,777
    records in Lithuania); not where a street has a piece in another tile
    already, whose row would not name the new piece.
+
+**What a street's record says of itself** (Dec 22,
+`name_order.with_street_bits`). Two of the six bits above the parent of a
+street, 0 for the other four:
+
+- **Bit 22: the tile has house numbers for the street**, a record of its own
+  in `HAUSNUMMERN` or an alias. So for each of the 10,092,588 streets of
+  V19's 2,779 tiles with house numbers, and never set in the 64 without; so
+  too in V16's Lithuania.
+- **Bit 23: its roads meet a road of another name.** 99.7 % of the streets of
+  Lithuania, Latvia and Czechia; 889 of Luxembourg's 9,076 lack it, 629 of
+  them of class `010B`, the names in Luxembourgish.
+
+A row of the auxiliary table has the union of the bits of all its pieces.
+What the firmware does with them is not known. Until Dec 22 an old street
+kept its bits and a new one had those of its neighbour: in the first
+Lithuania from OSM 2,724 streets had numbers without the bit and 940 the bit
+without numbers. They are written from the tile's content now; an old street
+keeps bit 23 and gets it when it meets a street it did not meet on the disc.
 
 **House numbers from OSM** (`ntg1/osm_house_numbers.py`). A record per
 street holds groups: a flags byte (low nibble the left side, high

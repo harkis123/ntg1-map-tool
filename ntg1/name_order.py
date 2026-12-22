@@ -376,13 +376,33 @@ def with_aux(mmi_payload: bytes, rows: list) -> bytes:
     return bytes(body)
 
 
+HAS_NUMBERS, CROSSES = 1 << 22, 1 << 23         # two of the six bits above a street's parent
+
+
+def with_street_bits(records: list, classes: list, numbered, crossing) -> list:
+    """``records`` with the two bits above each street's parent as the disc has them.
+    ``HAS_NUMBERS``: exactly the streets with house numbers in the tile, by a record of
+    their own or an alias (``numbered``: their IDs; no exception among V19's 10,092,588
+    streets). ``CROSSES``: the streets whose roads meet a street of another name (so for
+    99.7 % of the streets of Lithuania, Latvia and Czechia; many Luxembourgish names lack
+    it): a street keeps what the disc says and gets the bit when it meets one it did not
+    meet there (``crossing``). The four bits below are 0 for every street."""
+    out = []
+    for i, r in enumerate(records):
+        if classes[r.row] & 255 == 11:
+            r = replace(r, parent=(r.parent & ~HAS_NUMBERS) | (HAS_NUMBERS if i in numbered else 0) | (CROSSES if i in crossing else 0))
+        out.append(r)
+    return out
+
+
 def with_pieces(rows: list, tied, records: list, tile_number: int) -> list:
     """The auxiliary ``rows`` ([(name ID, flags, [values])]) with the pairs ``tied`` [(name
     ID, name ID)] as pieces of one street: each row lists every other piece of its group,
-    and its flags are the union of the pieces' own bits (``tile_split.link_streets``; in
-    3,918 of the 3,921 rows of V19's Lithuania). Groups without a pair stay as they are,
-    and a pair is left out when a group of it has a piece in another tile: the row there
-    would not name the new piece, and on the disc every piece names every other."""
+    and its flags are the union of the pieces' own bits (``with_street_bits``,
+    ``tile_split.link_streets``; in 3,918 of the 3,921 rows of V19's Lithuania). Of a piece
+    in another tile only what the group's rows said is known. A pair is left out when a
+    group of it has a piece in another tile: the row there would not name the new piece,
+    and on the disc every piece names every other."""
     parent = {}
 
     def find(v):
@@ -400,17 +420,15 @@ def with_pieces(rows: list, tied, records: list, tile_number: int) -> list:
         x, y = find(own(a)), find(own(b))
         if x not in away and y not in away:
             parent[x] = y
-    grown = {find(own(a)) for a, _ in tied}
     groups = {}
     for v in list(parent):
-        if find(v) in grown:
-            groups.setdefault(find(v), []).append(v)
-    out = [r for r in rows if find(own(r[0])) not in grown]
+        groups.setdefault(find(v), []).append(v)
+    out = []
     for vs in groups.values():
         mine = [v for v in vs if v >> 16 == own(0) >> 16]
         flags = 0
         for v in mine:
-            flags |= flags_of.get(v, 0) | records[v & 0xFFFF].parent >> 22 << 30
+            flags |= records[v & 0xFFFF].parent >> 22 << 30 | (flags_of.get(v, 0) if len(mine) < len(vs) else 0)
         out += [(v & 0xFFFF, flags, sorted(w for w in vs if w != v)) for v in mine if len(vs) > 1]
     return out
 
@@ -440,7 +458,7 @@ def write_mmi(mmi_payload: bytes, records: list, classes: list, perm: list, tile
         if perm[k] is not None:
             vals = [v for v in (remap_aux_value(v, tile_number, perm) for v in vals) if v is not None]
             aux.append((perm[k], flags, vals))
-    return with_aux(body, with_pieces(aux, tied, records, tile_number) if tied else aux)
+    return with_aux(body, with_pieces(aux, tied, records, tile_number))
 
 
 def remap_neighbour_mmi(mmi_payload: bytes, tile_number: int, perm: list) -> bytes:
@@ -466,6 +484,14 @@ def retile_aux(mmi_payload: bytes, old_tile: int, new_tile: int) -> bytes:
         if (v >> 16) & 0x7FFF == old_tile:
             pack_into(">I", out, at, (v & 0x8000FFFF) | (new_tile << 16))
     return bytes(out)
+
+
+def house_numbered(section: bytes) -> set:
+    """The name IDs with a record in a HAUSNUMMERN section (with frame): house numbers of
+    their own, or an alias of a street that has them."""
+    count, t_off = unpack_from(">2I", section, 24)
+    bounds = [int.from_bytes(section[t_off + 3 * i:t_off + 3 * i + 3], "big") for i in range(count)]
+    return {i for i in range(count - 1) if bounds[i + 1] > bounds[i]}
 
 
 def house_aliases(section: bytes) -> dict:
