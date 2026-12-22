@@ -636,9 +636,15 @@ static void mac_l(Machine *m, uint32_t n, uint32_t mm)
     int64_t prod = a * b;
     if (!m->s) mac = (int64_t)((uint64_t)mac + (uint64_t)prod);
     else {
-        __int128 sum = (__int128)mac + prod;
         const int64_t hi = 0x00007FFFFFFFFFFFLL, lo = -0x0000800000000000LL;
+#ifdef __SIZEOF_INT128__
+        __int128 sum = (__int128)mac + prod;
         mac = sum > hi ? hi : sum < lo ? lo : (int64_t)sum;
+#else                                                   /* MSVC */
+        if (prod > 0 && mac > INT64_MAX - prod) mac = hi;
+        else if (prod < 0 && mac < INT64_MIN - prod) mac = lo;
+        else { int64_t sum = mac + prod; mac = sum > hi ? hi : sum < lo ? lo : sum; }
+#endif
     }
     m->mach = (uint32_t)((uint64_t)mac >> 32);
     m->macl = (uint32_t)mac;
@@ -1024,6 +1030,24 @@ Machine *sh3_new(void)
     m->most.quiet = 1;
 #endif
     for (int ch = 0; ch < 3; ch++) { m->tmu[ch].tcor = m->tmu[ch].tcnt = 0xFFFFFFFFu; }
+    return m;
+}
+
+void sh3_free(Machine *m);
+
+/* A copy of a machine that runs on its own: what fork does for navbox.py --serve, where there is no fork. */
+Machine *sh3_clone(const Machine *o)
+{
+    Machine *m = malloc(sizeof *m);
+    if (!m) return NULL;
+    memcpy(m, o, sizeof *m);
+    m->ram = malloc(RAM_SIZE);
+    m->flash = malloc(FLASH_SIZE);
+    m->bpmap = o->bpmap ? malloc(RAM_SIZE / 16) : NULL;
+    if (!m->ram || !m->flash || (o->bpmap && !m->bpmap)) { sh3_free(m); return NULL; }
+    memcpy(m->ram, o->ram, RAM_SIZE);
+    memcpy(m->flash, o->flash, FLASH_SIZE);
+    if (o->bpmap) memcpy(m->bpmap, o->bpmap, RAM_SIZE / 16);
     return m;
 }
 

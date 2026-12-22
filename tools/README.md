@@ -51,6 +51,9 @@ reaches "network on" and announces the box's functions to the network master. Th
 original V19 image and a region-subset OSM build go through the same stages, neither
 with an error message. From there the software waits for the head unit.
 
+On Windows `msvc\build.bat` builds the library for `navbox.py` with MSVC. `NavBox.twin()` makes a
+copy of a started box, for many questions from one start where there is no `fork`.
+
 `navbox.py` plays the head unit. It runs the same interpreter as a library, hands the
 software MOST control messages (they arrive through the transceiver's receive buffer and
 its interrupt, IRL level 9 behind the FPGA) and collects and decodes what the software

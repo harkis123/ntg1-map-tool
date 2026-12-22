@@ -37,6 +37,7 @@ the software installs itself, as it does in the car.
 The patch words are for the V19 software (see sh3emu.c).
 """
 import argparse
+import copy
 import ctypes
 import json
 import os
@@ -62,17 +63,24 @@ _LINE = ctypes.CFUNCTYPE(None, ctypes.c_char_p)
 
 
 def build(directory=None):
-    """The simulator as a shared library; returns the ctypes handle."""
-    cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-    if not cc:
-        raise RuntimeError("no C compiler")
-    directory = directory or tempfile.mkdtemp(prefix="navbox-")
-    out = os.path.join(directory, "libsh3emu.so")
-    subprocess.check_call([cc, "-O2", "-shared", "-fPIC", "-DSH3EMU_LIB", "-o", out, os.path.join(HERE, "sh3emu.c")])
+    """The simulator as a shared library; returns the ctypes handle. On Windows the one that
+    msvc/build.bat made."""
+    if os.name == "nt":
+        out = os.path.join(HERE, "msvc", "sh3emu.dll")
+        if not os.path.exists(out):
+            raise RuntimeError("no simulator: run tools/sh/msvc/build.bat")
+    else:
+        cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if not cc:
+            raise RuntimeError("no C compiler")
+        directory = directory or tempfile.mkdtemp(prefix="navbox-")
+        out = os.path.join(directory, "libsh3emu.so")
+        subprocess.check_call([cc, "-O2", "-shared", "-fPIC", "-DSH3EMU_LIB", "-o", out, os.path.join(HERE, "sh3emu.c")])
     lib = ctypes.CDLL(out)
     lib.sh3_new.restype = ctypes.c_void_p
     for name, args, res in (
             ("sh3_free", [ctypes.c_void_p], None),
+            ("sh3_clone", [ctypes.c_void_p], ctypes.c_void_p),
             ("sh3_load", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int),
             ("sh3_read", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int),
             ("sh3_get", [ctypes.c_void_p, ctypes.c_int], ctypes.c_uint32),
@@ -332,6 +340,18 @@ class NavBox:
         self.breaks, self.ways = {}, []                 # address -> what to do when the software gets there
         self._cb = _LINE(self._line)
         self.lib.sh3_console_lines(self.m, self._cb)
+
+    def twin(self):
+        """A copy of the box as it is now, which runs on its own: one started box answers any
+        number of questions from the same state, also where there is no fork (Windows)."""
+        other = copy.copy(self)
+        other.m = self.lib.sh3_clone(self.m)
+        if not other.m:
+            raise MemoryError("no memory for a copy of the box")
+        other.lines, other.sent, other.messages, other._parts, other.ways, other.breaks = [], [], [], {}, [], {}
+        other._cb = _LINE(other._line)
+        self.lib.sh3_console_lines(other.m, other._cb)
+        return other
 
     def close(self):
         if self.m:
