@@ -127,11 +127,13 @@ def road_numbers(tags: Optional[dict], shields: dict) -> list:
     original writes two at most, with one shield letter (all of V19's 1.9 million labels
     with a number, but for 280 in Portugal); here the first number's. An E number (OSM's
     ``int_ref``, or ``ref`` too) comes before the national ones if it is in ``shields``
-    itself, else after them (``shield_letters``)."""
+    itself, else after them (``shield_letters``). A ``ref`` of letters alone (Denmark's ring
+    roads "O") is the name of a kind in ``shields``, but no number: it is not shown."""
     tags, out = tags or {}, []
     for part in ("%s;%s" % (tags.get("ref") or "", tags.get("int_ref") or "")).split(";"):
         number = part.replace(" ", "").upper()
-        letter = shields.get(number) or shields.get(number_kind(number))
+        kind = number_kind(number)
+        letter = kind and (shields.get(number) or shields.get(kind))
         if letter and (letter, number) not in out:
             out.append((letter, number))
     out.sort(key=lambda n: 0 if number_kind(n[1]) != "E" else -1 if n[1] in shields else 1)

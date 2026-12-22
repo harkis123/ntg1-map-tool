@@ -71,6 +71,15 @@ class ShieldTests(unittest.TestCase):
         self.assertEqual([gc.road_numbers({"ref": n}, shields) for n in ("3", "13", "92", "141", "11390")],
                          [[("µ", "3")], [("¶", "13")], [("µ", "92")], [("·", "141")], []])
 
+    def test_letters_without_a_number_are_no_number(self):
+        # Denmark's ring roads: "O2" on the original, ref=O on some ways; the kinds' own names are keys too
+        shields = learnt([[roads("ü§O2", "ü§O2", "¸§E45", "x§141")]])
+        self.assertEqual(shields, {"O": "ü", "E": "¸", "###": "x"})
+        self.assertEqual(gc.road_numbers({"ref": "O2"}, shields), [("ü", "O2")])
+        for text in ("O", "o", "E", "###", "O;E", ";"):
+            self.assertEqual(gc.road_numbers({"ref": text}, shields), [], text)
+        self.assertEqual(gc.road_numbers({"ref": "O;141", "int_ref": "E"}, shields), [("x", "141")])
+
     def test_only_the_areas_own_roads_count(self):
         labels = [("º§141", ROAD), (" §16", ROAD), (" §16", ROAD), ("»§12", RAIL), ("PLAIN 7", ROAD)]
         self.assertEqual(learnt([[labels]]), {"###": "º", "##": " "})
