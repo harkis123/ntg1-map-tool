@@ -35,7 +35,11 @@ from typing import Optional
 from .house_numeric_codec import NumberRange, encode_group
 from .model import native
 
-MAX_M = 80.0
+# as far as destination entry takes a number to a street of its name (``lit_update.JOIN_M``):
+# what it offers, the tile must have. The disc's numbers reach as far: of the houses OSM has
+# within 300 m of the link that carries their number on V19 (three country tiles of
+# Lithuania), one in nine is more than 80 m from it, the limit here until Dec 22
+MAX_M = 300.0
 
 
 TWO_NUMBERS = ("CZ", "SK")             # countries whose "1234/5" is conscription/orientation

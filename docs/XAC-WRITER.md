@@ -683,7 +683,9 @@ The disc's groups are kept; OSM adds the numbers a street does not have:
 address points (`addr:housenumber` with `addr:street`, on nodes and
 buildings; the leading digits, as the disc stores no letter suffixes) go to
 the nearest link that has a street of that name, whichever of its records,
-within 80 m, on its left or right; a record with streets in two places has
+within 300 m (80 m until Dec 22; destination entry takes them as far, and
+the disc has them as far: one number in nine is for a house more than 80 m
+from its link), on its left or right; a record with streets in two places has
 the numbers of both. The disc's own numbers whose road is gone go to the
 nearest link of the same record, or, when that is more than 300 m away, to
 the nearest road.

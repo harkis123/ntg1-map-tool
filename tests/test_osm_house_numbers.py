@@ -69,6 +69,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found, {(7, 1): {"L": {1}, "R": {2}}})
         self.assertEqual(unplaced, 1)
 
+    def test_place_as_far_as_destination_entry(self):
+        from ntg1.lit_update import JOIN_M
+        self.assertEqual(ohn.MAX_M, JOIN_M)
+        nodes = {"a": (1720000, 6120000), "b": (1721000, 6120000), "c": (1720000, 6120500)}
+        links = {1: ("a", "b"), 2: ("a", "c")}
+        # houses 295 and 305 m north of the road, and one 250 m off that is nearer to the other road of the name
+        pts = [((1720500, 6120000 + round(m / 1.002)), "X", n) for m, n in ((295, 1), (305, 3), (-295, 2), (-305, 4))]
+        found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: [7])
+        self.assertEqual((found, unplaced), ({(7, 1): {"L": {1}, "R": {2}}}, 2))
+        found, unplaced = ohn.place([((1720200, 6120250), "X", 5)], nodes, links, {7: [1], 8: [2]}, lambda s: [7, 8])
+        self.assertEqual((found, unplaced), ({(8, 2): {"L": set(), "R": {5}}}, 0))
+
     def test_append_groups_decodes(self):
         rec0 = bytes([0x01, 5, 0x40, 0x10, 0x00])       # number 5 left, block 0 word 16
         sec = _section([rec0, b""])
