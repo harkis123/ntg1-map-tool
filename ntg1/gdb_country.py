@@ -54,7 +54,7 @@ SIMPLIFY_STEPS = {1: 3.0, 2: 1.0, 3: 1.0, 4: 1.0}       # shape tolerance in gri
 SHORTEST_STEPS = 4.0                                    # shortest dead end from layer 2 up, in grid steps
 TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest tiles have 32,117 bytes and
                                                         # 1,418 elements (all 103,540 tiles of the file)
-# V19's fullest screen, where four tiles meet, as (bytes, points, road lines): a tile with more than a quarter of
+# V19's fullest screen, where four tiles meet, as (bytes, points, lines): a tile with more than a quarter of
 # one of these is divided while its cluster has room, so that no screen of rebuilt tiles is fuller
 SCREEN = {0: (107268, 39981, 3889), 1: (97164, 30023, 4174), 2: (83012, 28976, 3422)}
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
@@ -895,7 +895,8 @@ def packed_chains(S: Segments, limit: int = 127, plain: bool = False, with_direc
         cat, bits = min(S.cat[i], limit), S.bits[i]
         if layer is not None:
             cat, bits = on_layer(cat, bits, layer)
-        k = (cat, bits & ~0x1000 if plain else bits, S.name[i] if shown and not plain else 0, S.numbers[i], S.flags[i] & 4)
+        k = (cat, bits & ~0x1000 if plain else bits, S.name[i] if shown and not plain else 0, S.numbers[i],
+             S.flags[i] & 4 or not shown)               # a way is the map's only, and the first to go from a full tile
         at = kind_of.get(k)
         if at is None:
             at = kind_of[k] = len(kinds)
@@ -1524,9 +1525,9 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
         across = pot_x > pot_y              # a half: divided across x
         divisible = room is not None and room.tiles >= 1 and (pot_x if across else pot_y) > 0 \
             and pot_x - pot_y in (0, 1)
-        # for a screen no fuller than the original's: not with the last tiles a cluster may take,
-        # which are for those that do not fit
-        thinned = divisible and grown and 4 * room.tiles > CLUSTER_TILES.get(layer, 0)
+        # for a screen no fuller than the original's: only with the first half of the tiles a
+        # cluster may take, the others are for tiles that do not fit
+        thinned = divisible and grown and 2 * room.tiles > CLUSTER_TILES.get(layer, 0)
         count = c.count()
         crowded = c.names and len(c.names) + sum(is_settlement(e.attribute) for e, _, _ in c.points) > IN_A_TILE.get(layer, count)
         if not (divisible and (count > TILE_ELEMENTS or crowded) or thinned and c.fills_a_screen(layer)):
@@ -1702,8 +1703,8 @@ def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left
     names = None
     if places:
         names = new_names(gdb, places, box, stats.setdefault("names", {}), workers)
-        ways = Counter()
-        ways_to(segs, [point for _, point in names_of(gdb, WAY_LAYER, box, workers)]
+        ways = Counter()                # the original's names inside the area and the new ones, which are the country's own
+        ways_to(segs, [point for _, point in names_of(gdb, WAY_LAYER, box, workers) if area.inside(point)]
                 + [point for items in names.get(WAY_LAYER, {}).values() for _, code, point in items if code is not None], ways)
         stats["ways"] = dict(ways)
         if progress:

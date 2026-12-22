@@ -39,8 +39,9 @@ class WayTests(unittest.TestCase):
         got, S, report = self.ways(self.MAIN + side, (4060, 2050))
         self.assertEqual(got, [2, 3])                       # to the node beside the name, no farther
         self.assertEqual(dict(report), dict(places=1, with_a_road=0, joined=1, without=0, km=2))
-        lines = {text: (a & 0xFF, pts[0], pts[-1]) for a, text, pts, _ in gc.layer_lines(S, 1, 3)}
-        self.assertEqual(lines, {"MOLETU PLENTAS": (3, at(0, 0), at(8000, 0)), None: (3, at(4000, 0), at(4000, 2000))})     # in the layer's least category, unnamed
+        lines = {text: (a & 0xFF, pts[0], pts[-1], extra) for a, text, pts, extra in gc.layer_lines(S, 1, 3)}
+        self.assertEqual(lines, {"MOLETU PLENTAS": (3, at(0, 0), at(8000, 0), False),
+                                 None: (3, at(4000, 0), at(4000, 2000), True)})     # in the layer's least category, unnamed, the first to go
         for layer, there in ((0, [(3, "MOLETU PLENTAS"), (4, "KAIMO GATVE")]), (2, [])):
             self.assertEqual(sorted((a & 0xFF, text) for a, text, _, _ in gc.layer_lines(S, layer, 3)), there)  # the other layers as they were
 
@@ -101,6 +102,8 @@ class ScreenTests(unittest.TestCase):
         self.assertGreater(self.divided((4 * 1000, plenty, plenty), name), 1)       # bytes
         self.assertEqual(self.divided((4 * 1000, plenty, plenty), []), 1)           # nothing new: left as it is
         self.assertEqual(self.divided((4 * 1000, plenty, plenty), name, 4), 1)      # the cluster's last tiles are for others
+        self.assertEqual(self.divided((4 * 1000, plenty, plenty), name, 8), 1)      # room for four more, half of what it may have
+        self.assertGreater(self.divided((4 * 1000, plenty, plenty), name, 9), 1)
 
 
 if __name__ == "__main__":

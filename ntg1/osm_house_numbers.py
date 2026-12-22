@@ -299,8 +299,9 @@ def renew(section: bytes, streets: dict, known) -> tuple:
     numbers first, then the groups the record had, but for those whose every number is in
     ``known(name ID, chain)``, the numbers the street now has where that chain runs.
     A link with more groups than ``MOST_GROUPS``, all its streets together (houses of three
-    streets without a road of their own along one track), gets ranges only, and if these are
-    still too many, no groups of the disc. Header +36 follows the number of sides."""
+    streets without a road of their own along one track), gets ranges only, and while these
+    are still too many, those of the disc's groups with the fewest numbers go, whichever
+    street they are of. Header +36 follows the number of sides."""
     from .core import Section
     from .housenumbers import HouseNumberDecoder
     from .xac_refs import join_groups, record_groups
@@ -310,34 +311,49 @@ def renew(section: bytes, streets: dict, known) -> tuple:
     bounds = [int.from_bytes(section[t_off + 3 * i:t_off + 3 * i + 3], "big") for i in range(count)]
     records = [section[p_off + bounds[i]:p_off + bounds[i + 1]] for i in range(count - 1)]
     have = HouseNumberDecoder.decode(section, Section("HAUSNUMMERN", 0, len(section), 5, 0))["streets"]
-    old = {}
-    for nid in streets:
-        old[nid], _ = record_groups(records[nid])
-        if len(have.get(nid, [])) != len(old[nid]):
-            raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old[nid]), len(have.get(nid, []))))
-    others = Counter(ref for nid, groups in have.items() if nid not in streets for g in groups for ref in g.chain or ())
+    numbers_in = lambda g: set().union(*(side.numbers() or () for side in (g.left, g.right)))
+    old, new = {}, {}                   # name ID -> its groups on the disc; (its groups now, the places of the disc's it kept)
+    ranges, gone = set(), set()         # links whose numbers go in ranges only; the disc's groups left out, (name ID, place)
 
-    def record(nid, items, ranges, new_only) -> tuple:
-        keep, more = [], set()
-        for group, g in zip(old[nid], have.get(nid, [])):
-            numbers = set().union(*(side.numbers() or () for side in (g.left, g.right)))
-            if not (numbers and numbers <= known(nid, group[1]) or new_only.intersection(group[1])):
-                keep.append(group)
+    def write(nid) -> None:
+        if nid not in old:
+            old[nid], _ = record_groups(records[nid])
+            if len(have.get(nid, [])) != len(old[nid]):
+                raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old[nid]), len(have.get(nid, []))))
+        kept, more = [], set()
+        for k, (group, g) in enumerate(zip(old[nid], have.get(nid, []))):
+            numbers = numbers_in(g)
+            if (nid, k) not in gone and not (numbers and numbers <= known(nid, group[1])):
+                kept.append(k)
                 more |= numbers
-        items = [(left, right, ref, *(where[:1] if ref in ranges else where)) for left, right, ref, *where in items]
-        return street_groups(items, more) + keep, len(old[nid]) - len(keep)
+        items = [(left, right, ref, *(where[:1] if ref in ranges else where)) for left, right, ref, *where in streets.get(nid, ())]
+        new[nid] = street_groups(items, more) + [old[nid][k] for k in kept], kept
 
-    ranges, new_only = set(), set()
-    new = {nid: record(nid, items, ranges, new_only) for nid, items in streets.items()}
-    for few in (ranges, new_only):
-        on = others + Counter(ref for groups, _ in new.values() for _, chain in groups for ref in chain)
-        full = {ref for ref, n in on.items() if n > MOST_GROUPS}
-        few |= full
-        for nid, (groups, _) in list(new.items()):
-            if any(full.intersection(chain) for _, chain in groups):
-                new[nid] = record(nid, streets[nid], ranges, new_only)
+    def crowded() -> dict:
+        """{link with too many groups: how many too many}, over all streets of the tile."""
+        on = Counter(ref for nid, groups in have.items() if nid not in new for g in groups for ref in g.chain or ())
+        on.update(ref for groups, _ in new.values() for _, chain in groups for ref in chain)
+        return {ref: n - MOST_GROUPS for ref, n in on.items() if n > MOST_GROUPS}
+    for nid in streets:
+        write(nid)
+    ranges |= set(crowded())
+    for nid in [nid for nid, (groups, _) in new.items() if any(ranges.intersection(chain) for _, chain in groups)]:
+        write(nid)
+    for _ in range(3):                  # a group that goes can part a range of its street on another link
+        full = crowded()
+        if not full:
+            break
+        spare = defaultdict(list)       # link -> the disc's groups on it, those with the fewest numbers first
+        for nid, groups in have.items():
+            for k in new[nid][1] if nid in new else range(len(groups)):
+                for ref in full.keys() & set(groups[k].chain or ()):
+                    spare[ref].append((len(numbers_in(groups[k])), nid, k))
+        left = {(nid, k) for ref, some in spare.items() for _, nid, k in sorted(some)[:full[ref]]}
+        gone |= left
+        for nid in sorted({nid for nid, _ in left}):
+            write(nid)
     sides = sum(_sides(groups) - _sides(old[nid]) for nid, (groups, _) in new.items())
-    dropped = sum(n for _, n in new.values())
+    dropped = sum(len(old[nid]) - len(kept) for nid, (_, kept) in new.items())
     for nid, (groups, _) in new.items():
         records[nid] = join_groups(groups)
     new_bounds = [0]

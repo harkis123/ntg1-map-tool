@@ -817,17 +817,6 @@ class _Parts:
         """The names that cross the street where a record of it at ``point`` can have them."""
         return self.crosses[self.at(point)] if self.crosses else self.every
 
-    def home(self, point, houses: list) -> Optional[tuple]:
-        """Where a record at ``point`` is to stand for ``houses`` [(point, number)]: None, there,
-        or, where the part beside it has none of them, on the part that has the most."""
-        from .lit_update import _nearest_on
-        if len(self.segments) < 2 or not houses:
-            return None
-        beside = Counter(self.at(house) for house, _ in houses[::len(houses) // 200 + 1])
-        if beside[self.at(point)]:
-            return None
-        return _nearest_on(self.segments[min(beside, key=lambda i: (-beside[i], i))], point)[1]
-
 
 class _Town:
     """A place of the disc: ``name`` of the town list that its record names (field 102),
@@ -1261,9 +1250,7 @@ class Stage:
                 for name, r, pos in near:
                     off, spot = _nearest_on(st["segments"], pos)
                     if id(r) not in nearest or off < nearest[id(r)][0]:
-                        there = pieces.home(pos, houses)
-                        count["records_beside_houses_of_others"] += there is not None
-                        spot = there or (spot if off > STREET_M else None)
+                        spot = spot if off > STREET_M else None
                         nearest[id(r)] = off, spot, name, r, pieces.crossing(spot or pos)
         for _, spot, name, r, names in nearest.values():
             self.crossed[id(r)] = names

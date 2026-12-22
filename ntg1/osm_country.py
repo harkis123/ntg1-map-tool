@@ -742,6 +742,7 @@ def stage_key(replaced: dict, added: dict, report: dict, extracts: str, *more) -
         h.update(t.encode())
         roads = report[t]["roads"]
         h.update(roads.digest() if hasattr(roads, "digest") else pickle.dumps(roads, protocol=4))
+        h.update(bytes(report[t].get("records") or b""))        # each road's street record, for destination entry
     for code in sorted(tiles):
         for path in country(code).extracts:
             f = extract_file(path, extracts)

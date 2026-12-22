@@ -69,17 +69,9 @@ class PartTests(unittest.TestCase):
         parts = lp._Parts(self.STREET)
         self.assertEqual([parts.crossing((50, y)) for y in (-300, 1900, 2100, 9000)], [{"a"}, {"a"}, {"b"}, {"b"}])
         whole = lp._Parts({k: self.STREET[k] for k in ("crossing", "segments")})        # its records are not known
-        self.assertEqual((whole.crossing((50, 0)), whole.home((50, 0), [((0, 2900), 1)])), ({"a", "b"}, None))
-
-    def test_a_record_stands_where_its_houses_are(self):
-        parts = lp._Parts(self.STREET)
-        there = [((30, y), n) for n, y in enumerate((2300, 2500, 2900), 1)]
-        self.assertEqual(parts.home((10, 1500), there), (0, 2000))              # beside houses of the other place: to its own part
-        self.assertIsNone(parts.home((10, 2600), there))
-        self.assertIsNone(parts.home((10, 1500), there + [((30, 200), 4)]))     # one of its houses is on this part
-        self.assertIsNone(parts.home((10, 1500), []))
+        self.assertEqual(whole.crossing((50, 0)), {"a", "b"})
         one = lp._Parts(dict(self.STREET, records=[4, 4, 4], crosses={4: {"a", "b"}}))
-        self.assertIsNone(one.home((10, 1500), there))
+        self.assertEqual(one.crossing((10, 1500)), {"a", "b"})
 
 
 class RangeTests(unittest.TestCase):

@@ -223,6 +223,19 @@ class RuleTests(unittest.TestCase):
             new, dropped = ohn.renew(sec, {nid: [({nid + 1}, set(), (0, 16))] for nid in range(streets)}, lambda nid, chain: set())
             self.assertEqual(([99] in chains(new), dropped, len(chains(new))), (stays, int(not stays), 14))
 
+    def test_the_least_groups_of_streets_without_a_house_go(self):
+        """14 groups of the disc on the link (0, 16), of streets that OpenStreetMap has no house of, and one new one:
+        the one with the fewest numbers goes, no other."""
+        single, odd = lambda n: bytes([0x01, n, 0x40, 0x10, 0x00]), bytes([0x03, 1, 9, 0x40, 0x10, 0x00])        # 1-9 odd
+        numbers = lambda s: {i: [g.left.numbers() for g in gs] for i, gs in HouseNumberDecoder.decode(
+            s, Section("HAUSNUMMERN", 0, len(s), 5, 0))["streets"].items() if gs}
+        sec = _section([odd] * 6 + [single(33)] + [odd] * 7 + [b""], 14)
+        new, dropped = ohn.renew(sec, {14: [({5}, set(), (0, 16))]}, lambda nid, chain: set())
+        got = numbers(new)
+        self.assertEqual((dropped, sorted(got), got[14], got[0]), (1, [i for i in range(15) if i != 6], [[5]], [[1, 3, 5, 7, 9]]))
+        same, dropped = ohn.renew(sec, {14: [({5}, set(), (0, 24))]}, lambda nid, chain: set())     # another link: all stay
+        self.assertEqual((dropped, len(numbers(same))), (0, 15))
+
     def test_swap_sides(self):
         from ntg1.xac_refs import swap_sides
         # 1-9 odd left, right derived 2-8 (0x97) -> right 9-1 odd, left 8-2 even
