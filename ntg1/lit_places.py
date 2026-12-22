@@ -51,7 +51,7 @@ FULL = 50                       # most names on a page; a letter with more has a
 BIG = 11                        # a letter with this many names has a page of its own
 KINDS = {"city": 5, "town": 4, "village": 3, "hamlet": 2, "isolated_dwelling": 1}
 # the countries whose settlements are entered: the admin levels of the areas that the
-# disc's communes stand for, and of the areas above them (``NTG1_PLACES``: other codes)
+# disc's communes stand for, and of the areas above them (``NTG1_PLACES``: which of them)
 LEVELS = {"LT": ("6", "5")}     # seniūnija, savivaldybė
 SAME_M = 2500.0                 # a place of the same name this near is the settlement (V19: up to 2,310 m, then 5,015)
 FAST = ("motorway", "motorway_link", "trunk", "trunk_link")      # no place stands on these roads
@@ -69,9 +69,14 @@ NEW = -1                        # the "block" of a record that has none yet: nat
 
 def wanted(code: str) -> bool:
     """Whether the settlements of the country ``code`` are entered. ``NTG1_PLACES``: the
-    codes, in place of all of ``LEVELS`` (empty: none)."""
+    codes, in place of all of ``LEVELS`` (empty: none); a country has to be in ``LEVELS``."""
     codes = os.environ.get("NTG1_PLACES")
-    return code in LEVELS and (codes is None or code in codes.replace(",", " ").split())
+    asked = list(LEVELS) if codes is None else codes.replace(",", " ").split()
+    unknown = [c for c in asked if c not in LEVELS]
+    if unknown:
+        raise LitError("NTG1_PLACES: which areas of %s its communes are is not known, only those of %s "
+                       "(lit_places.LEVELS)" % (", ".join(unknown), ", ".join(LEVELS)))
+    return code in asked
 
 
 # -- the original's lists --------------------------------------------------------------------

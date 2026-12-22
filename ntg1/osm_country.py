@@ -1048,6 +1048,7 @@ def build(disc, codes, keep_regions=None, report: Optional[dict] = None, progres
     from .xac_relayout import overlay
     report = report if report is not None else {}
     started = time.time()
+    settled = sorted(c for c in codes if lit_places.wanted(c))     # says now what is wrong with NTG1_PLACES
     plan(progress, disc, codes, keep_regions, workers=workers, cache=cache, extracts=extracts)
     base, view = None, disc
     if keep_regions is not None:
@@ -1071,8 +1072,7 @@ def build(disc, codes, keep_regions=None, report: Optional[dict] = None, progres
         replaced = {k: v for k, v in replaced.items() if k not in set(removed)}
         report["left_out_members_touched"] = dropped
     cache = os.path.expanduser(cache or os.path.join(BUILD_DIR, "-".join(codes)))
-    key = stage_key(replaced, added, report, extracts, sorted(keep_regions or ()), getattr(disc, "path", None),
-                    sorted(c for c in codes if lit_places.wanted(c)))
+    key = stage_key(replaced, added, report, extracts, sorted(keep_regions or ()), getattr(disc, "path", None), settled)
     report["stage_key"] = key
     tiles, blocks = map_and_entry(view, report, progress, extracts=extracts, cache=cache, key=key,
                                   cut=os.path.join(cache, "clips"), workers=workers)

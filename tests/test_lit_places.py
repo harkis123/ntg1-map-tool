@@ -139,6 +139,9 @@ class ExtractTests(unittest.TestCase):
             self.assertFalse(lp.wanted("CZ"))
             os.environ["NTG1_PLACES"] = ""
             self.assertFalse(lp.wanted("LT"))
+            os.environ["NTG1_PLACES"] = "LT,LV"                                         # not left out without a word
+            with self.assertRaisesRegex(LitError, "LV"):
+                lp.wanted("LT")
 
 
 class BookTests(unittest.TestCase):
