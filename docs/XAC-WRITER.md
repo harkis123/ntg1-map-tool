@@ -651,7 +651,14 @@ road on a link of the disc still keeps the link's names; for the others:
    streets renamed since 2017, initials written out or not). Destination
    entry has that street by its OSM name and keeps the disc's; so the tile
    has both. Two names on a link are the disc's practice too.
-5. Records of one name whose roads meet are pieces of one street and name
+5. In Lithuania a road without a name (motorways and trunk roads apart)
+   that is the nearest road, within 300 m, of a house with a village and
+   no street (`addr:place`) takes the village's name
+   (`street_records.village_roads`), so that the house's number has a
+   road: the disc names the roads of such villages after them as well
+   (`TREIGIU KAIMAS`), a few of them. In `LT05`, `LT08` and `LT09` 94 % of
+   the houses with a place and no street stand beside such a road.
+6. Records of one name whose roads meet are pieces of one street and name
    each other in the auxiliary table, as on the disc (3,767 of 3,777
    records in Lithuania); not where a street has a piece in another tile
    already, whose row would not name the new piece.

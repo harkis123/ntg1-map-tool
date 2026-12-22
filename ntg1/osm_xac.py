@@ -1097,7 +1097,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     # the streets around (``street_records``). The new ones are numbered after the old ones
     # here and sorted in at the end; every name's trailer is written again once the links
     # have their blocks, below
-    from . import name_order, street_records
+    from . import name_order, osm_house_numbers as ohn, street_records
     from .latin import EXACT, current_style
     from .street_names import disc_text
     roads = {lid: (pts[l.a], pts[l.b]) for lid, l in nt.tile.links.items()}
@@ -1108,9 +1108,14 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         xy = lambda i: (old.points[i].x, old.points[i].y)
         streets = street_records.Records(old_recs, name_order.catalog(ze[20:]), [
             (xy(e.from_), xy(e.to), e.nameIDs) for e in old.edges if e.nameIDs], normalize_name, disc_text)
-        link_names, additions = streets.assign({
-            lid: roads[lid] + ((i["tags"] or {}).get("name"), i["names"]) for lid, i in nt.link_info.items()},
-            renamed=current_style() in EXACT)
+        exact, called = current_style() in EXACT, {lid: (i["tags"] or {}).get("name") for lid, i in nt.link_info.items()}
+        if exact:                       # a village without street names: its roads have its name
+            minor = {lid: r for lid, r in roads.items() if not str((nt.link_info[lid]["tags"] or {}).get("highway")).startswith(
+                ("motorway", "trunk"))}
+            village = street_records.village_roads(ohn.place_points(osm), minor, {lid for lid, name in called.items() if name})
+            called.update(village)
+            report["village_roads"] = len(village)
+        link_names, additions = streets.assign({lid: roads[lid] + (called[lid], i["names"]) for lid, i in nt.link_info.items()}, exact)
         report["streets_given"] = dict(streets.counts)
     else:
         mmi, old_recs, link_names, additions = None, [], {lid: [] for lid in nt.link_info}, []
@@ -1166,7 +1171,6 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         # house numbers from OSM that the street does not have yet, each on the nearest road
         # with the street's name, whichever record of that name the road has. A record can
         # hold two streets (one name in two villages of a town): each has its own numbers
-        from . import osm_house_numbers as ohn
         from .core import Section
         from .housenumbers import HouseNumberDecoder
         piece = {(nid, lid): k for nid, lids in street_links.items() for k, street in enumerate(
@@ -1937,7 +1941,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 13         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street
+LAYOUT_VERSION = 14         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

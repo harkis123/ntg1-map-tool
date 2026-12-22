@@ -160,6 +160,20 @@ class AssignTests(unittest.TestCase):
         self.assertEqual(dict(self.r.counts), {"not writable": 1})
 
 
+class VillageRoadTests(unittest.TestCase):
+    """Houses with a village and no street (addr:place)."""
+
+    def test_the_roads_beside_the_houses_take_the_villages_name(self):
+        roads = {1: road(0, 0, 400, 0), 2: road(400, 0, 800, 0), 3: road(800, 0, 1200, 0), 4: road(0, 400, 400, 400)}
+        houses = [(at(100, 50), "Treigiai", 1), (at(300, 60), "Treigiai", 3), (at(350, 40), "Verduliai", 7),       # road 1
+                  (at(600, 30), "Verduliai", 9),                    # road 2 has a street name of its own
+                  (at(1000, 290), "Verduliai", 11), (at(1500, 60), "Treigiai", 5),      # road 3: 290 m, 306 m off
+                  (at(200, 1000), "Treigiai", 13)]                  # farther than 300 m from every road
+        self.assertEqual(sr.village_roads(houses, roads, {2}), {1: "Treigiai", 3: "Verduliai"})
+        self.assertEqual(sr.village_roads(houses[1:3], roads, ()), {1: "Treigiai"})          # one house each: by the name
+        self.assertEqual((sr.village_roads([], roads, ()), sr.village_roads(houses, {}, ())), ({}, {}))
+
+
 class PiecesOfOneStreetTests(unittest.TestCase):
     """The auxiliary table: a street that runs through two places has a record in each."""
 

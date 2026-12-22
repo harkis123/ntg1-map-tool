@@ -32,6 +32,9 @@ of a place; in 0.7 % a street more than 300 m away.
 
 Records of one text whose roads meet are pieces of one street and name each other in the
 auxiliary table of ``ZE-NAMEN-MMI`` (``Records.meeting``, ``name_order.with_pieces``).
+
+The houses of a village without street names have only the village in OSM (``addr:place``).
+The disc names such a village's roads after it, and so does ``village_roads``.
 """
 from __future__ import annotations
 
@@ -98,6 +101,43 @@ def pieces(roads: dict, join: float = JOIN_M) -> list:
     return list(out.values())
 
 
+class _Near:
+    """The nearest of the ``roads`` [(a, b)] to a point: (its index, metres). By a grid."""
+
+    def __init__(self, roads: list):
+        from .osm_xac import _LinkGrid, _Spot
+
+        class Grid(_LinkGrid):
+            CELL = 256                  # one search for each road, in towns too: small cells
+        self.roads = roads
+        self.grid = Grid({k: _Spot((k, 0), (k, 1)) for k in range(len(roads))}, {(k, e): r[e] for k, r in enumerate(roads) for e in (0, 1)})
+
+    def __call__(self, x: float, y: float) -> tuple:
+        mx, my = _metres(y)
+        unit = min(mx, my)              # the grid's rings are bounded by the distance in native units
+        k = self.grid.nearest(x, y, lambda k, x, y: (_off(*self.roads[k], x, y, mx, my) / unit) ** 2)
+        return k, _off(*self.roads[k], x, y, mx, my)
+
+
+def village_roads(points: list, roads: dict, named) -> dict:
+    """{road: place}: the roads that take a village's name. ``points``: the houses with a place and
+    no street (``osm_house_numbers.place_points``: [((x, y), place, number)]); ``roads``:
+    {road: (a, b)}, without motorways and trunk roads (on V19 0.4 % of the links called
+    after a village are of classes 1 and 2); ``named``: the roads with a name of their own
+    in OSM. A road without one takes the name of the place whose houses it is the nearest
+    road of, within ``JOIN_M`` (of several places the one with most of them); a house beside
+    a named road gives no road a name."""
+    if not points or not roads:
+        return {}
+    ids, votes = list(roads), collections.defaultdict(collections.Counter)
+    near = _Near([roads[i] for i in ids])
+    for (x, y), place, _ in points:
+        k, off = near(x, y)
+        if off <= JOIN_M and ids[k] not in named:
+            votes[ids[k]][place] += 1
+    return {road: min(c, key=lambda p: (-c[p], p)) for road, c in votes.items()}
+
+
 def _pairs(at: dict) -> set:
     """{(i, j)}, i < j: the records that share a node; ``at``: {node: {records}}."""
     return {(i, j) for ids in at.values() if len(ids) > 1 for i in ids for j in ids if i < j}
@@ -112,10 +152,6 @@ class Records:
     (``model_osm.normalize_name``, ``street_names.disc_text``)."""
 
     def __init__(self, records: list, classes: list, links: list, key, text):
-        from .osm_xac import _LinkGrid, _Spot
-
-        class Grid(_LinkGrid):
-            CELL = 256                  # one search for each road, in towns too: small cells
         self.records, self.key, self.text = records, key, text
         self.kind = [classes[r.row] & 255 for r in records]
         self.of_key, self.of_text = collections.defaultdict(list), collections.defaultdict(list)
@@ -135,8 +171,7 @@ class Records:
                 self.near.append((a, b, streets[0]))
         self.boxes = {i: (min(p[0] for l in ls for p in l), min(p[1] for l in ls for p in l),
                           max(p[0] for l in ls for p in l), max(p[1] for l in ls for p in l)) for i, ls in self.links.items()}
-        ends = {(k, e): self.near[k][e] for k in range(len(self.near)) for e in (0, 1)}
-        self.grid = Grid({k: _Spot((k, 0), (k, 1)) for k in range(len(self.near))}, ends)
+        self.nearest = _Near([(a, b) for a, b, _ in self.near])
         self.met = _pairs(at)                   # the records whose roads meet on the disc
         self.counts = collections.Counter()     # streets by what they got: "place", "near", "new", "not writable"
         self._ids = {}
@@ -179,12 +214,8 @@ class Records:
         street it was taken from); (``NO_PARENT``, None) in a tile without streets."""
         votes = {}                              # place -> [metres of road, metres to its nearest street, that record]
         for a, b in roads if self.near else ():
-            x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-            mx, my = _metres(y)
-            unit = min(mx, my)                  # the grid's rings are bounded by the distance in native units
-            k = self.grid.nearest(x, y, lambda k, x, y: (_off(*self.near[k][:2], x, y, mx, my) / unit) ** 2)
-            i = self.near[k][2]
-            off = _off(*self.near[k][:2], x, y, mx, my)
+            k, off = self.nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            i, (mx, my) = self.near[k][2], _metres((a[1] + b[1]) / 2)
             vote = votes.setdefault(self.records[i].parent & NO_PARENT, [0.0, off, i])
             vote[0] += max(1.0, math.hypot((a[0] - b[0]) * mx, (a[1] - b[1]) * my))
             if off < vote[1]:
