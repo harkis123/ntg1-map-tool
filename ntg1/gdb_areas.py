@@ -40,6 +40,7 @@ LAND_USE = ("residential",)
 AREA_LAYERS = (0, 1)
 CELL = {0: 16, 1: 32}            # raster cell in native units (about 15 m and 30 m; 60 m on layer 1
                                  # opened away the strips a new estate adds, Dec 7)
+MOST_POINTS = 290               # of one outline; the largest on the disc have 291 points (V19) and 327 (V16)
 MAX_CELLS = 1 << 21              # larger windows take coarser cells
 MIN_CELLS = 6                    # smaller pieces are left out
 TOLERANCE_NATIVE = {0: 3, 1: 16} # outline simplification, native units (about 3 and 16 m)
@@ -416,6 +417,15 @@ def coarser(points: list, tol: float) -> Optional[list]:
     if len(ring) < 3 or not sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])):
         return None
     return [(x, y, flag[(x, y)]) for x, y in ring]
+
+
+def at_most(points: list, shift: int, most: int = MOST_POINTS) -> list:
+    """A fill polygon's points, simplified again (``coarser``) while they are more than ``most``."""
+    for tol in COARSER:
+        if len(points) <= most:
+            break
+        points = coarser(points, max(1.0, tol / (1 << shift))) or points
+    return points
 
 
 def insert_at(polygons: list) -> int:

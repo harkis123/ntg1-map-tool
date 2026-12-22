@@ -1329,7 +1329,7 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
     if land_use is not None and layer in gdb_areas.AREA_LAYERS:
         fill = gdb_areas.tile_fill(layer, L.shift, entry.bits, origin, box, elements, land_use, stats)
     content = _Content([(e, e.points, True) for e in others if e.form == FORM_POLYGON],
-                       [(e, e.points, True) for e in fill],
+                       [(e, gdb_areas.at_most(e.points, L.shift), True) for e in fill],
                        [(e, e.points, True) for e in others if e.form == FORM_POLYLINE],
                        kept, new,
                        [(e, e.points, True) for e in others if e.form == FORM_POINT],

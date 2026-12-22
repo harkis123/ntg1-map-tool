@@ -194,6 +194,18 @@ class TileFillTests(unittest.TestCase):
         self.assertEqual(out[:2], pts[:2])                  # the flagged edge and its flag stay
         self.assertTrue(all(p[2] == 0 for p in out[1:]))
 
+    def test_an_outline_has_no_more_points_than_the_discs(self):
+        from math import cos, pi, sin
+        ring = [(round(2000 + 1500 * cos(2 * pi * k / 720)) + k % 2 * 6, round(2000 + 1500 * sin(2 * pi * k / 720)), 0) for k in range(720)]
+        ring[10] = ring[10][:2] + (ga.BORDER_FLAG,)
+        for shift in (0, 3):
+            out = ga.at_most(ring, shift)
+            self.assertLessEqual(len(out), ga.MOST_POINTS)
+            self.assertGreater(len(out), 10)
+            self.assertIn(ring[10], out)                                    # a flagged edge stays
+        self.assertIs(ga.at_most(ring[:ga.MOST_POINTS], 0)[0], ring[0])     # few enough: as they are
+        self.assertEqual(ga.at_most(ring[:200], 0), ring[:200])
+
     def test_outer_rings(self):
         outer_a = [(0, 0), (100, 0), (100, 100)]
         outer_b = [(0, 100), (0, 0)]
