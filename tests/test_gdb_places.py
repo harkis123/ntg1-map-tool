@@ -229,14 +229,18 @@ class NewNameTests(unittest.TestCase):
                                   "not_writable_layer_0": 1, "outside_layer_0": 1})
 
     def test_the_map_gets_the_places_of_a_build(self):
-        seen = {}
+        seen, asked = {}, []
         with mock.patch.object(gc, "area_box", lambda area: (0, 0, 10, 10)), \
                 mock.patch.object(gc, "Area", lambda sides: SimpleNamespace(sides=sides)), \
-                mock.patch.object(gc, "new_names", lambda gdb, places, box, report, workers: {0: {5: places}}), \
+                mock.patch.object(gc, "new_names", lambda gdb, places, box, report, workers: {0: {5: places}, 1: {
+                    2: [("KENA", 0x49, (1, 1)), ("ZUJUNAI", None, (7, 7))]}}), \
+                mock.patch.object(gc, "names_of", lambda gdb, layer, box, workers: [("ZUJUNAY", (7, 7))] if layer == 1 else None), \
+                mock.patch.object(gc, "ways_to", lambda segs, points, report: asked.append(points)), \
                 mock.patch.object(gc, "rebuild_area", lambda gdb, segs, area, box, **options: seen.update(options) or {}):
             for places, names in ((None, None), ([], None), ([("KENA", (1, 1), 3, 9)], {0: {5: [("KENA", (1, 1), 3, 9)]}})):
                 gc.gdb_for_tiles(None, {"sides": {"T": None}}, places=places)
-                self.assertEqual(seen["names"], names)
+                self.assertEqual(seen["names"] and {0: seen["names"][0]}, names)
+        self.assertEqual(asked, [[(7, 7), (1, 1)]])         # the ways go to every name of layer 1, each once
 
 
 class DiscTests(unittest.TestCase):

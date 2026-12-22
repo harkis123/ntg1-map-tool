@@ -26,6 +26,7 @@ Rules measured on the original (docs/GDB-LIT.md, "A country's roads"):
 from __future__ import annotations
 
 import bisect
+import heapq
 import math
 from array import array
 import re
@@ -39,7 +40,7 @@ from .gdb import (FORM_POINT, FORM_POLYGON, FORM_POLYLINE, NO_NAME, TILE_STRING_
 from . import gdb_areas
 from .gdb_generate import LABEL_LENGTHS, ROAD, clip_polyline, encode_label
 from .gdb_writer import CLUSTER_TILES, TileOver64K, encode_tile
-from .gdb_places import IN_A_TILE, is_settlement, new_names
+from .gdb_places import IN_A_TILE, is_settlement, names_of, new_names
 from .link_attributes import decode
 from .model import PEDESTRIAN, distance_m
 from .model_xac import functional_class
@@ -54,6 +55,12 @@ SHORTEST_STEPS = 4.0                                    # shortest dead end from
 TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest tiles have 32,117 bytes and
                                                         # 1,418 elements (all 103,540 tiles of the file)
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
+# Of the settlements V19 names on layer 1 in Lithuania, 58 % have a road of that layer within 300 m and 69 % within
+# 500 m; with every village named, 33 and 42 %. One without a road that near gets the way to it from the layer's
+# roads, by the smaller ones, to its node within WAY_REACH_M that is near the name (a metre nearer to it is worth
+# WAY_NEARER on the way there)
+WAY_LAYER, WAY_FREE_M, WAY_REACH_M, WAY_NEARER = 1, 300.0, 500.0, 3.0
+WAY = 8                                                 # the bit of ``Segments.flags`` for it
 CLASS_LAYER = 4                                         # from this layer up functional class 1 is category 0, too
 CLASS_1 = 0x1                                           # a segment's bit for that class (not one of the attribute's)
 FERRY = 0x2000                                          # a ferry line
@@ -613,7 +620,7 @@ class Segments:
     def __init__(self, items=()):
         self.ax, self.ay, self.bx, self.by = array("i"), array("i"), array("i"), array("i")
         self.cat, self.sign, self.bits = array("b"), array("b"), array("H")
-        self.flags = array("B")                 # 1 roundabout, 2 ramp, 4 extra (the map's only)
+        self.flags = array("B")                 # 1 roundabout, 2 ramp, 4 extra (the map's only), 8 ``WAY``
         self.name, self.numbers = array("I"), array("I")        # places in ``names``, ``number_sets``
         self.names, self._names = [None], {None: 0}
         self.number_sets, self._number_sets = [()], {(): 0}
@@ -697,6 +704,117 @@ def packed_segments(roads, shields: dict, out: Optional[Segments] = None) -> Seg
     return out
 
 
+def _nodes(S: Segments, sel) -> array:
+    """The nodes of the segments ``sel``, as numbers, in order: sorted a slice of the range at a time."""
+    parts = defaultdict(lambda: array("q"))
+    for i in sel:
+        for v in (S.ax[i] * _NX + S.ay[i] + _NY, S.bx[i] * _NX + S.by[i] + _NY):
+            parts[v >> 42].append(v)
+    nodes = array("q")
+    for part in sorted(parts):
+        nodes.extend(sorted(set(parts.pop(part))))
+    return nodes
+
+
+def _ends(A: array, B: array, count: int) -> tuple:
+    """(first, ends): the segments k that have an end at node n are ends[first[n]:first[n + 1]], as they came."""
+    first = array("I", bytes(4 * (count + 1)))
+    for n in A:
+        first[n + 1] += 1
+    for n in B:
+        first[n + 1] += 1
+    for n in range(count):
+        first[n + 1] += first[n]
+    fill, ends = array("I", first[:count]), array("I", bytes(8 * len(A)))
+    for k in range(len(A)):
+        for n in (A[k], B[k]):
+            ends[fill[n]] = k
+            fill[n] += 1
+    return first, ends
+
+
+def ways_to(S: Segments, places: list, report: Optional[Counter] = None) -> None:
+    """Marks (``WAY``) the segments by which the settlements at ``places`` (native points) are
+    reached from the roads ``WAY_LAYER`` shows, where none of these is within ``WAY_FREE_M``: from
+    each the shortest way, together a forest, so that villages one after another share theirs.
+    Residential streets and tracks count one and a half times; ferries, foot paths and roads that
+    only the map has are no way. ``report`` gets the counts."""
+    report = Counter() if report is None else report
+    least = LAYER_CATEGORIES[WAY_LAYER]
+    sel = array("I", (i for i, c in enumerate(S.cat) if c < 7 and not S.bits[i] & FERRY and not S.flags[i] & 4))
+    if not sel or not places:
+        return
+    ax, ay, bx, by = S.ax, S.ay, S.bx, S.by
+    unit = 111320 * 0.000009
+    east = lambda y: 111320 / 72000 * math.cos(math.radians(y * 0.000009))
+    size = lambda i: math.hypot((bx[i] - ax[i]) * east(ay[i]), (by[i] - ay[i]) * unit)
+    # the places without a road of the layer near them
+    cell = int(WAY_REACH_M / unit) + 1
+    wide = lambda y: int(WAY_REACH_M / east(y + cell)) + 1       # of a cell east-west: at the latitude of its row
+    column = lambda x, row: x // wide(row * cell)
+    wanted = defaultdict(list)                                  # cell -> the places it is in reach of
+    for k, (x, y) in enumerate(places):
+        for row in range(y // cell - 1, y // cell + 2):
+            for col in range(column(x, row) - 1, column(x, row) + 2):
+                wanted[col, row].append(k)
+    near = bytearray(len(places))
+    for i in sel:
+        if S.cat[i] > least:
+            continue
+        x0, y0, x1, y1 = ax[i], ay[i], bx[i], by[i]
+        touched = {k for row in range(min(y0, y1) // cell, max(y0, y1) // cell + 1)
+                   for col in range(column(min(x0, x1), row), column(max(x0, x1), row) + 1) for k in wanted.get((col, row), ())}
+        for k in touched:
+            if not near[k]:
+                x, y = places[k]
+                e = east(y)
+                dx, dy, px, py = (x1 - x0) * e, (y1 - y0) * unit, (x - x0) * e, (y - y0) * unit
+                t = max(0.0, min(1.0, (px * dx + py * dy) / ((dx * dx + dy * dy) or 1.0)))
+                near[k] = math.hypot(px - t * dx, py - t * dy) <= WAY_FREE_M
+    nodes = _nodes(S, sel)
+    A = array("I", (bisect.bisect_left(nodes, ax[i] * _NX + ay[i] + _NY) for i in sel))
+    B = array("I", (bisect.bisect_left(nodes, bx[i] * _NX + by[i] + _NY) for i in sel))
+    first, ends = _ends(A, B, len(nodes))
+    # from the layer's roads outwards
+    far, back = array("d", [math.inf]) * len(nodes), array("i", [-1]) * len(nodes)
+    for k, i in enumerate(sel):
+        if S.cat[i] <= least:
+            far[A[k]] = far[B[k]] = 0.0
+    heap = [(0.0, n) for n, d in enumerate(far) if d == 0.0 and any(S.cat[sel[k]] > least for k in ends[first[n]:first[n + 1]])]
+    while heap:
+        d, n = heapq.heappop(heap)
+        if d > far[n]:
+            continue
+        for k in ends[first[n]:first[n + 1]]:
+            i = sel[k]
+            other = B[k] if A[k] == n else A[k]
+            there = d + size(i) * (1.5 if S.cat[i] == 6 else 1.0)
+            if there < far[other]:
+                far[other], back[other] = there, k
+                heapq.heappush(heap, (there, other))
+    # each place's node, and back from there
+    best = {}
+    for n, v in enumerate(nodes):
+        if far[n] < math.inf:
+            x, y = v >> 32, (v & 0xFFFFFFFF) - _NY
+            for k in wanted.get((column(x, y // cell), y // cell), ()):
+                if not near[k]:
+                    off = math.hypot((x - places[k][0]) * east(places[k][1]), (y - places[k][1]) * unit)
+                    if off <= WAY_REACH_M:
+                        best[k] = min(best.get(k, (math.inf, 0)), (WAY_NEARER * off + far[n], n))
+    metres = 0.0
+    for _, n in best.values():
+        while back[n] >= 0:
+            k = back[n]
+            if S.flags[sel[k]] & WAY:
+                break
+            S.flags[sel[k]] |= WAY
+            metres += size(sel[k])
+            n = B[k] if A[k] == n else A[k]
+    report.update(places=len(places), with_a_road=sum(near), joined=len(best),
+                  without=len(places) - sum(near) - len(best), km=round(metres / 1000))
+
+
 class _Joins:
     """The nodes where more than two segment ends meet, for ``open_lines``."""
     __slots__ = ("first",)
@@ -758,48 +876,34 @@ def packed_chains(S: Segments, limit: int = 127, plain: bool = False, with_direc
                   layer: Optional[int] = None) -> _Chains:
     """``chains`` of the segments of ``S`` with a category up to ``limit``; ``plain``:
     without street names and bridges, as ``layer_lines`` chains the layers that write
-    none; ``layer``: with the category and bits they have there (``on_layer``). The same
+    none; ``layer``: with the category and bits they have there (``on_layer``), and on
+    ``WAY_LAYER`` with the ways to the settlements (``ways_to``), in the least category the
+    layer shows and without a name. The same
     lines in the same order, joined by numbers: a segment's kind and its two nodes are
     numbers, the ends at a node lie together in one array, and each end's partner is a
     place in another."""
     ax, ay, bx, by, sign = S.ax, S.ay, S.bx, S.by, S.sign
-    sel = array("I", (i for i, c in enumerate(S.cat) if c <= limit))
+    way = WAY if layer == WAY_LAYER else 0
+    sel = array("I", (i for i, c in enumerate(S.cat) if c <= limit or S.flags[i] & way))
     m = len(sel)
     kinds, kind_of, kind = [], {}, array("I")
     for i in sel:
-        cat, bits = (S.cat[i], S.bits[i]) if layer is None else on_layer(S.cat[i], S.bits[i], layer)
-        k = (cat, bits & ~0x1000 if plain else bits, 0 if plain else S.name[i], S.numbers[i], S.flags[i] & 4)
+        shown = S.cat[i] <= limit
+        cat, bits = min(S.cat[i], limit), S.bits[i]
+        if layer is not None:
+            cat, bits = on_layer(cat, bits, layer)
+        k = (cat, bits & ~0x1000 if plain else bits, S.name[i] if shown and not plain else 0, S.numbers[i], S.flags[i] & 4)
         at = kind_of.get(k)
         if at is None:
             at = kind_of[k] = len(kinds)
             kinds.append(k)
         kind.append(at)
     del kind_of
-    # the nodes, in the order of their numbers: sorted a slice of the range at a time
-    parts = defaultdict(lambda: array("q"))
-    for i in sel:
-        for v in (ax[i] * _NX + ay[i] + _NY, bx[i] * _NX + by[i] + _NY):
-            parts[v >> 42].append(v)
-    nodes = array("q")
-    for part in sorted(parts):
-        nodes.extend(sorted(set(parts.pop(part))))
-    del parts
+    nodes = _nodes(S, sel)
     A = array("I", (bisect.bisect_left(nodes, ax[i] * _NX + ay[i] + _NY) for i in sel))
     B = array("I", (bisect.bisect_left(nodes, bx[i] * _NX + by[i] + _NY) for i in sel))
     count = len(nodes)
-    first = array("I", bytes(4 * (count + 1)))      # node n: ends[first[n]:first[n + 1]], as they came
-    for n in A:
-        first[n + 1] += 1
-    for n in B:
-        first[n + 1] += 1
-    for n in range(count):
-        first[n + 1] += first[n]
-    fill, ends = array("I", first[:count]), array("I", bytes(8 * m))
-    for k in range(m):
-        for n in (A[k], B[k]):
-            ends[fill[n]] = k
-            fill[n] += 1
-    del fill
+    first, ends = _ends(A, B, count)
     pa, pb = array("i", [-1]) * m, array("i", [-1]) * m        # the segment that continues k at its a, its b
     for n in range(count):
         lo, hi = first[n], first[n + 1]
@@ -1582,7 +1686,11 @@ def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left
     names = None
     if places:
         names = new_names(gdb, places, box, stats.setdefault("names", {}), workers)
+        ways = Counter()
+        ways_to(segs, [point for _, point in names_of(gdb, WAY_LAYER, box, workers)]
+                + [point for items in names.get(WAY_LAYER, {}).values() for _, code, point in items if code is not None], ways)
+        stats["ways"] = dict(ways)
         if progress:
-            progress("names of settlements: %s" % stats["names"])
+            progress("names of settlements: %s; the ways to them: %s" % (stats["names"], stats["ways"]))
     return rebuild_area(gdb, segs, area, box, report=stats, progress=progress, land_use=land_use,
                         workers=workers, part=part, names=names)
