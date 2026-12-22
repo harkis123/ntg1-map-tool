@@ -735,6 +735,16 @@ its reader (clusters with many small tiles are what dense cities are on
 the original), but no disc of ours has changed a cluster's tile list
 before.
 
+**A screen's limits (Dec 22).** The original's largest tiles do not lie side by side.
+In a window of two by two cells, which touches four tiles at most where they are large,
+V19 has at most 107,268 bytes, 39,981 points and 3,889 lines on layer 0, 97,164, 30,023
+and 4,174 on layer 1, 83,012, 28,976 and 3,422 on layer 2. A build of Lithuania had
+116,478 bytes at one place on layer 0 and 100,849 with 35,830 points at one on layer 1. A
+tile that a build adds something to is therefore divided when it has more than a quarter
+of one of these (`SCREEN`), as long as a quarter of the cluster's tiles is still free;
+tiles that get nothing stay as they are. This is caution, not a known fault: in a window
+of three by three cells V19 reaches 180,799 bytes, more than any build of Lithuania.
+
 Checked (Dec 12–13, on the build Mac):
 - **400 tiles of V19 divided on their own content** (layers 0–4, the
   limit set to a third of each tile, 3 to 10 pieces each): squares and
@@ -825,6 +835,21 @@ too large is; in a too large one that cannot be divided the names give way befor
 anything else. A name with a letter whose byte is a token of the cluster's
 dictionary cannot be written there and is left out (an F or an H on layer 2, where
 no name of the original has one).
+
+**Roads to the settlements (Dec 22).** Layer 1 shows the roads of categories 0 to 3
+and nothing smaller, and of the settlements V19 names there in Lithuania 58 % have
+one within 300 m and 69 % within 500 m. With every village named it was 33 and 42 %:
+whole rows of names without a road on the scales of 500 m and 1 km. `ways_to` marks
+the roads by which the others are reached: from all roads of the layer outwards over
+the smaller ones (residential streets and tracks count one and a half times; no foot
+paths, ferries or roads that only the map has), and back from the node near each name
+that has no road of the layer within 300 m. The shortest ways are one forest, so
+villages one after another share theirs. They are drawn in the layer's least category,
+without a street name, and so are the first to give way in a tile that is too full.
+A link has no reference for them (`gdb_refs` writes none for new links above layer 0),
+so the route line there comes from the route's own coordinates, as on every small road
+of the original. Lithuania: 12,494 of 19,297 names get a way, 17,500 km, 10,800 lines
+with 60,000 points, 0.2 MB; 263 have no road within 500 m. Not seen on a unit yet.
 
 **Names spelled otherwise.** 97 of the original's names in Lithuania are no
 settlement's: quarters of Vilnius and Kaunas, villages that are gone, and 32 that

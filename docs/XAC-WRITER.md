@@ -757,7 +757,15 @@ original names the roads of villages without street names after the
 village (`CZ06`: 6,654 of 26,256 named links). Per link and side the numbers
 become as few ranges as they can, of every number or of every second one, and
 a range runs over numbers that no house of the street has (`runs`): a link has
-14 groups at most on the disc, and had 45 beside a garden colony. The groups
+14 groups at most on the disc, and had 45 beside a garden colony. That is the
+number of all its streets together: where the houses of three or four streets
+without a road of their own stand along one track, `renew` gives the link ranges
+only, and if these are too many as well, the groups of the disc on it go. The
+unit puts the first number of a range at the start of the link and the last at
+its end (measured with its own software in the simulator), so a range is
+written from high to low where the houses run that way, as 45 % of the
+original's are, and on a link of more than 80 m houses that the range would put
+farther off than the middle are numbers alone. The groups
 are in the order of their links, with relative references where they fit.
 Records that start
 with `00` are **aliases** of an earlier street (`00 nn`: the street
