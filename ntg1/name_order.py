@@ -376,11 +376,50 @@ def with_aux(mmi_payload: bytes, rows: list) -> bytes:
     return bytes(body)
 
 
-def write_mmi(mmi_payload: bytes, records: list, classes: list, perm: list, tile_number: int) -> bytes:
+def with_pieces(rows: list, tied, records: list, tile_number: int) -> list:
+    """The auxiliary ``rows`` ([(name ID, flags, [values])]) with the pairs ``tied`` [(name
+    ID, name ID)] as pieces of one street: each row lists every other piece of its group,
+    and its flags are the union of the pieces' own bits (``tile_split.link_streets``; in
+    3,918 of the 3,921 rows of V19's Lithuania). Groups without a pair stay as they are,
+    and a pair is left out when a group of it has a piece in another tile: the row there
+    would not name the new piece, and on the disc every piece names every other."""
+    parent = {}
+
+    def find(v):
+        while parent.setdefault(v, v) != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+    own = lambda k: 0x80000000 | tile_number << 16 | k
+    flags_of = {own(k): flags for k, flags, _ in rows}
+    for k, _, vals in rows:
+        for v in vals:
+            parent[find(v)] = find(own(k))
+    away = {find(v) for v in list(parent) if v >> 16 != own(0) >> 16}       # with a piece in another tile
+    for a, b in tied:
+        x, y = find(own(a)), find(own(b))
+        if x not in away and y not in away:
+            parent[x] = y
+    grown = {find(own(a)) for a, _ in tied}
+    groups = {}
+    for v in list(parent):
+        if find(v) in grown:
+            groups.setdefault(find(v), []).append(v)
+    out = [r for r in rows if find(own(r[0])) not in grown]
+    for vs in groups.values():
+        mine = [v for v in vs if v >> 16 == own(0) >> 16]
+        flags = 0
+        for v in mine:
+            flags |= flags_of.get(v, 0) | records[v & 0xFFFF].parent >> 22 << 30
+        out += [(v & 0xFFFF, flags, sorted(w for w in vs if w != v)) for v in mine if len(vs) > 1]
+    return out
+
+
+def write_mmi(mmi_payload: bytes, records: list, classes: list, perm: list, tile_number: int, tied=()) -> bytes:
     """ZE-NAMEN-MMI payload for ``records`` (new order, renumbered): parents, trees for the
     old (group, root) scopes, the auxiliary table renumbered. Where names were left out
     (``perm`` holds None), so are their rows, the values that name them, and the scopes
-    that have no name left."""
+    that have no name left. ``tied``: ``with_pieces``."""
     from .street_search_writer import SearchName, SearchScope, compile_street_search
     reserved = unpack_from(">H", mmi_payload, 2)[0]
     fbb_at, fbb_size = unpack_from(">2I", mmi_payload, 16)
@@ -401,7 +440,7 @@ def write_mmi(mmi_payload: bytes, records: list, classes: list, perm: list, tile
         if perm[k] is not None:
             vals = [v for v in (remap_aux_value(v, tile_number, perm) for v in vals) if v is not None]
             aux.append((perm[k], flags, vals))
-    return with_aux(body, aux)
+    return with_aux(body, with_pieces(aux, tied, records, tile_number) if tied else aux)
 
 
 def remap_neighbour_mmi(mmi_payload: bytes, tile_number: int, perm: list) -> bytes:

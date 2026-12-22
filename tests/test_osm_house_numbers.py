@@ -65,7 +65,7 @@ class RuleTests(unittest.TestCase):
         nodes = {"a": (0, 0), "b": (1000, 0)}
         links = {1: ("a", "b")}
         pts = [((500, 20), "X", 1), ((500, -20), "X", 2), ((500, 10), "X", 1), ((500, 20), "Y", 5)]
-        found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: 7 if s == "X" else None)
+        found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: [7] if s == "X" else [])
         self.assertEqual(found, {(7, 1): {"L": {1}, "R": {2}}})
         self.assertEqual(unplaced, 1)
 

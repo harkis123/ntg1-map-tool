@@ -30,6 +30,7 @@ import math
 import re
 from collections import defaultdict
 from struct import pack_into, unpack_from
+from typing import Optional
 
 from .house_numeric_codec import NumberRange, encode_group
 from .model import native
@@ -99,36 +100,39 @@ def _scale(lat_native: float) -> float:
     return (111320 / 72000 * math.cos(math.radians(lat))) / (111320 * 0.000009)
 
 
-def place(points: list, nodes: dict, links: dict, street_links: dict, street_id) -> tuple:
+def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None) -> tuple:
     """Assign points to links. ``nodes``: id -> (x, y); ``links``: id -> (a, b);
-    ``street_links``: name ID -> [link ids]; ``street_id(street) -> name ID or None``.
-    Returns ({(name ID, link id): {"L": set, "R": set}}, unplaced count)."""
-    best_of = {}                        # (name ID, number) -> (distance, link, side)
+    ``street_links``: name ID -> [link ids]; ``street_ids(street)``: the name IDs of the
+    streets of that name (one each: ``street_records``), of which the nearest gets the
+    number. ``piece``: {(name ID, link id): k} where one name ID has several streets apart;
+    a number is placed once on each. Returns ({(name ID, link id): {"L": set, "R": set}},
+    unplaced count)."""
+    best_of = {}                        # (name ID, its street, number) -> (distance, link, side)
     unplaced = 0
+    reach = MAX_M / (111320 * 0.000009)             # south-north, native units
     for (x, y), street, number in points:
-        nid = street_id(street)
-        if nid is None or nid not in street_links:
-            unplaced += 1
-            continue
         k = _scale(y)
-        best = None
-        for lid in street_links[nid]:
+        best = nid = None
+        for i, lid in ((i, lid) for i in street_ids(street) for lid in street_links.get(i, ())):
             a, b = links[lid]
             (ax, ay), (bx, by) = nodes[a], nodes[b]
+            if min(ay, by) - y > reach or y - max(ay, by) > reach:
+                continue                # farther than MAX_M: most roads of a common name
             dx, dy = (bx - ax) * k, by - ay
             px, py = (x - ax) * k, y - ay
             L = dx * dx + dy * dy
             t = 0.0 if L == 0 else max(0.0, min(1.0, (px * dx + py * dy) / L))
             d = math.hypot(px - t * dx, py - t * dy) * 111320 * 0.000009
             if best is None or d < best[0]:
-                best = (d, lid, "L" if dx * py - dy * px > 0 else "R")
+                best, nid = (d, lid, "L" if dx * py - dy * px > 0 else "R"), i
         if best is None or best[0] > MAX_M:
             unplaced += 1
             continue
-        if (nid, number) not in best_of or best[0] < best_of[(nid, number)][0]:
-            best_of[(nid, number)] = best      # a number tagged twice (entrance and building)
+        spot = nid, piece.get((nid, best[1])) if piece else None, number
+        if spot not in best_of or best[0] < best_of[spot][0]:
+            best_of[spot] = best        # a number tagged twice (entrance and building)
     found = defaultdict(lambda: {"L": set(), "R": set()})
-    for (nid, number), (_, lid, side) in best_of.items():
+    for (nid, _, number), (_, lid, side) in best_of.items():
         found[(nid, lid)][side].add(number)
     return dict(found), unplaced
 

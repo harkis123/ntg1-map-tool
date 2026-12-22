@@ -312,6 +312,7 @@ def rebuild_names(payload: bytes, by_block: dict) -> bytes:
             offs = sorted(set(by_block[block][name]))
             if not offs:
                 continue
+            demand(name < 0x8000, "More names than the 15 bits of a tile's name links can number")
             words.append(0x8000 | name)
             words += offs
             groups += 1

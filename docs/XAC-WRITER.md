@@ -579,9 +579,8 @@ scans forward from there, so a name that search should find has to be
 spelling (upper case, no accents, street type after a comma; in Lithuania
 the type written out behind the name: `VILNIAUS GATVE`,
 `KRANTO 3-IOJI GATVE`, `ntg1/lithuanian.py`), the tile's
-own 250 tokens, and the catalog row, trailer and search parent of the
-nearest old street. Then all names are sorted and every holder of a name
-ID is renumbered:
+own 250 tokens, and the catalog row of the nearest old street. Then all
+names are sorted and every holder of a name ID is renumbered:
 
 | Where | What |
 |---|---|
@@ -624,14 +623,45 @@ the generated ones, but both lead every prefix of every eligible name to a
 block at or before its first match (2,985 to 75,508 prefixes per tile, no
 failure), with the firmware's traversal (docs/archive/REA-FBB-TRAVERSAL.md).
 
+**Which record a road gets** (`ntg1/street_records.py`, Dec 22). A street's
+record is a text and a place (its parent in `ZE-NAMEN-MMI`: a village or
+district, class 9, or a town, class 8), so one name has a record for each
+place that has a street of it: V19's 21 Lithuanian tiles hold 19,436
+street records for 7,934 texts, up to 30 of one text in a tile, and no two
+with the same text and place. Until Dec 22 every new road of a name got the
+first record of its text, and all new streets of one name in a tile one new
+record: the Liepų gatvė of another village, with that village's numbers. A
+road on a link of the disc still keeps the link's names; for the others:
+
+1. Roads of one name within 300 m of each other are one street, as in
+   destination entry. (90 % of V19's Lithuanian records have no wider gap
+   between their links; of two streets of one name in a tile that do not
+   touch, 95 % are farther apart.)
+2. Its place is that of the nearest street of the disc, by the length of
+   the street's roads; beyond 200 m from a village's streets it is the town
+   above the village. (The nearest street's village is a street's own in
+   6,397 of 7,502 cases up to 200 m, in 52 of 301 beyond.)
+3. It gets the record of its name and place; else the record of its name
+   with a link within 300 m; else a new record of that name and place. The
+   records are numbered with 15 bits in the links per name: 32,768 a tile
+   (the most on the disc: 13,411).
+4. Records of one name whose roads meet are pieces of one street and name
+   each other in the auxiliary table, as on the disc (3,767 of 3,777
+   records in Lithuania); not where a street has a piece in another tile
+   already, whose row would not name the new piece.
+
 **House numbers from OSM** (`ntg1/osm_house_numbers.py`). A record per
-street name holds groups: a flags byte (low nibble the left side, high
+street holds groups: a flags byte (low nibble the left side, high
 nibble the right, of the link's stored direction), the numbers, and a chain
 of link references ([archive/HOUSE-NUMBERS.md](archive/HOUSE-NUMBERS.md)).
 The disc's groups are kept; OSM adds the numbers a street does not have:
 address points (`addr:housenumber` with `addr:street`, on nodes and
 buildings; the leading digits, as the disc stores no letter suffixes) go to
-the nearest link carrying the street within 80 m, on its left or right.
+the nearest link that has a street of that name, whichever of its records,
+within 80 m, on its left or right; a record with streets in two places has
+the numbers of both. The disc's own numbers whose road is gone go to the
+nearest link of the same record, or, when that is more than 300 m away, to
+the nearest road.
 **Czech and Slovak numbers** written `1234/5` (conscription number /
 orientation number) give the orientation number, 5, as does
 `addr:streetnumber`: the original stores that one (85,272 of the numbers in

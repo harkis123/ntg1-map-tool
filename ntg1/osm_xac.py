@@ -980,7 +980,6 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     from .attributes import AttributeDictionary
     from .costs import CostTables
     from .geometry import GeometryDecoder
-    from .names import NameDecoder
     from .pois import PoiDecoder
     from .model_osm import normalize_name
     from . import xac_refs
@@ -1090,59 +1089,29 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     ze_sec = next((s for s in old_secs if s.name == "ZE-NAMEN"), None)
     named_tile = ze_sec is not None
     ze = disc.read(m1.offset + ze_sec.offset, ze_sec.size) if named_tile else None
-    texts = NameDecoder.street_names_by_id(ze[20:], ze_sec) if named_tile else {}
     if not named_tile:
         report["names_no_section"] = True
-    by_text = {}
-    for nid, t in texts.items():
-        if t.get("text"):
-            by_text.setdefault(normalize_name(t["text"]), nid)
-    from . import street_names as sn
-    link_names = {}
-    wanted = {}                         # new disc text -> links that carry it
-    new_norm = {}                       # normalized OSM name -> new disc text
-    for lid, i in nt.link_info.items():
-        names = list(i["names"]) if named_tile else []
-        if not names and i["tags"] and i["tags"].get("name"):
-            nid = by_text.get(normalize_name(i["tags"]["name"]))
-            text = sn.disc_text(i["tags"]["name"])
-            if nid is not None:
-                names = [nid]
-            elif named_tile and sn.writable(text):     # not a name with nothing the disc can spell ("µ")
-                wanted.setdefault(text, []).append(lid)
-                new_norm[normalize_name(i["tags"]["name"])] = text
-        link_names[lid] = names
-    # names that are new: catalog row and MMI parent copied from the nearest old link that
-    # has a name (the trailer too, but every trailer is written again once the links have
-    # their blocks, below); numbered after the old ones here, sorted in at the end
-    from . import name_order
+    # a road on an old link keeps that link's names; the others with a name get the record
+    # of their street: one the disc has for that name there, or a new one with the place
+    # and the catalog row of the streets around (``street_records``). The new ones are
+    # numbered after the old ones here and sorted in at the end; every name's trailer is
+    # written again once the links have their blocks, below
+    from . import name_order, street_records
+    from .street_names import disc_text
+    roads = {lid: (pts[l.a], pts[l.b]) for lid, l in nt.tile.links.items()}
     if named_tile:
         mmi_sec = next(s for s in old_secs if s.name == "ZE-NAMEN-MMI")
         mmi = disc.read(m1.offset + mmi_sec.offset, mmi_sec.size)
         old_recs = name_order.read_parents(mmi[20:], name_order.read_names(ze[20:]))
+        xy = lambda i: (old.points[i].x, old.points[i].y)
+        streets = street_records.Records(old_recs, name_order.catalog(ze[20:]), [
+            (xy(e.from_), xy(e.to), e.nameIDs) for e in old.edges if e.nameIDs], normalize_name, disc_text)
+        link_names, additions = streets.assign({
+            lid: roads[lid] + ((i["tags"] or {}).get("name"), i["names"]) for lid, i in nt.link_info.items()})
+        report["streets_given"] = dict(streets.counts)
     else:
-        mmi, old_recs = None, []
-    named_old = [(e, e.nameIDs[0]) for e in old.edges if e.nameIDs]
-    spots = [old_xy[e.recordOffset] for e, _ in named_old]
-    # the nearest by a grid: ``min`` over all old named links for each new name was 8 % of a
-    # Luxembourg tile's layout. (The measure is no less than the squared distance, which is
-    # what the grid's rings are bounded by; the first of equally near ones, as ``min``.)
-    spot_grid = _LinkGrid({k: _Spot(k, k) for k in range(len(spots))}, spots)
-
-    def spot_measure(k, x, y):
-        return (spots[k][0] - x) ** 2 * 1.25 + (spots[k][1] - y) ** 2
-    additions = []
-    for text in sorted(wanted):
-        lid = wanted[text][0]
-        (ax, ay), (bx, by) = pts[nt.tile.links[lid].a], pts[nt.tile.links[lid].b]
-        x, y = (ax + bx) // 2, (ay + by) // 2
-        near = named_old[spot_grid.nearest(x, y, spot_measure)][1] if named_old else 0
-        additions.append(name_order.NameRecord(text, old_recs[near].row, False, None, old_recs[near].trailer,
-                                               old_recs[near].parent))
+        mmi, old_recs, link_names, additions = None, [], {lid: [] for lid in nt.link_info}, []
     first_new = len(old_recs)
-    for k, text in enumerate(sorted(wanted)):
-        for lid in wanted[text]:
-            link_names[lid] = [first_new + k]
 
     # house numbers: old link -> the new links on it that carry the street, else the
     # nearest new link that carries it, else the nearest link
@@ -1160,6 +1129,8 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             new = [lid for lid in new_from_old.get(ro, ()) if name in link_names[lid]]
             if not new and ro in old_xy:
                 lid = nearest_link(*old_xy[ro], street_links.get(name))
+                if street_records.metres_off(roads[lid], old_xy[ro]) > street_records.JOIN_M:
+                    lid = nearest_link(*old_xy[ro])         # the record's other street, in the next village
                 if name not in link_names[lid]:
                     # a street with no road of its own (steps, footpaths): its numbers go
                     # to the nearest road, which carries the street's name as well
@@ -1189,18 +1160,23 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         report["house_numbers_unreadable"] = len(unreadable)
         new_hn = xac_refs.extend_house_numbers(new_hn, len(additions))
 
-        # house numbers from OSM that the street's record does not have yet
+        # house numbers from OSM that the street does not have yet, each on the nearest road
+        # with the street's name, whichever record of that name the road has. A record can
+        # hold two streets (one name in two villages of a town): each has its own numbers
         from . import osm_house_numbers as ohn
         from .core import Section
         from .housenumbers import HouseNumberDecoder
-        name_ids = dict(by_text)
-        for k, text in enumerate(sorted(wanted)):
-            for norm, t in new_norm.items():
-                if t == text:
-                    name_ids.setdefault(norm, first_new + k)
+        piece = {(nid, lid): k for nid, lids in street_links.items() for k, street in enumerate(
+            street_records.pieces({lid: roads[lid] for lid in lids})) for lid in street}
         placed, unplaced = ohn.place(ohn.address_points(osm), pts, {lid: (l.a, l.b) for lid, l in nt.tile.links.items()},
-                                     street_links, lambda s: name_ids.get(normalize_name(s)))
+                                     street_links, streets.ids, piece)
         have = HouseNumberDecoder.decode(new_hn, Section("HAUSNUMMERN", 0, len(new_hn), 5, 0))["streets"]
+        lid_at = {ref: lid for lid, ref in link_of.items()}
+
+        def there(nid, lid):            # the numbers of the record on the street of this road
+            k = piece.get((nid, lid))
+            return ohn.covered(g for g in have.get(nid, ()) if k is None or not g.chain
+                               or any(piece.get((nid, lid_at.get(ref)), k) == k for ref in g.chain))
         # a street that shares another's record (an alias) has its numbers there
         alias = name_order.house_aliases(new_hn)
         merged = {}
@@ -1211,7 +1187,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         per_street = collections.defaultdict(list)
         added = 0
         for (nid, lid), sides_ in sorted(merged.items(), key=lambda kv: (kv[0][0], link_of[kv[0][1]])):
-            known = ohn.covered(have.get(nid, ()))
+            known = there(nid, lid)
             left, right = sides_["L"] - known, sides_["R"] - known
             if left or right:
                 per_street[nid].append((left, right, link_of[lid]))
@@ -1268,8 +1244,9 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     new_ze = new_mmi = None
     if named_tile:
         new_ze = _frame("ZE-NAMEN", xac_refs.rebuild_names(name_order.write_names(ze[20:], recs), by_block))
+        tied = streets.meeting(link_names, {lid: (l.a, l.b) for lid, l in nt.tile.links.items()}, [r.text for r in all_recs])
         new_mmi = _frame("ZE-NAMEN-MMI", name_order.write_mmi(mmi[20:], recs, name_order.catalog(ze[20:]), perm,
-                                                              tile_number))
+                                                              tile_number, [(perm[i], perm[j]) for i, j in tied]))
     if new_hn is not None:
         new_hn = name_order.reorder_house_numbers(new_hn, perm)
 
@@ -1959,7 +1936,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 9          # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py)
+LAYOUT_VERSION = 10         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py)
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 
