@@ -1360,7 +1360,9 @@ class Stage:
             if id(t) in self.own_centre:
                 b.after[id(self._streets_end(t))] += self.own_centre[id(t)]
         for commune in self.communes:
-            self._hold(commune, [p for t in commune.locals for p in self._box(t)])
+            # exactly: the records go to blocks with other grids, and ``check_places`` allows
+            # one step of the coarser of the two, not a leftover of ``STEP`` and a rounding
+            b.widen(commune.record, [p for t in commune.locals for p in self._box(t)])
             new = [t for t in commune.locals if t.new is not None]
             if not new:
                 continue
