@@ -318,6 +318,12 @@ class VillageRoadTests(unittest.TestCase):
         many = [house(200, 1020, s, n) for s, ns in (("a", (1,)), ("b", (1, 2, 3)), ("c", (1, 2)), ("d", (5,))) for n in ns]
         self.assertEqual(beside(many), {3: ["b", "c", "a"]})                # MOST_BESIDE of them, by their houses
         self.assertEqual(beside(many, {1: roads[1]}), {})                   # a motorway takes none
+        # a road without a name rather than a named one that is a little nearer
+        roads[5] = road(400, 120, 800, 120)
+        self.assertEqual(beside([house(600, 40, "klevu")]), {5: ["klevu"]})
+        roads[5] = road(400, 190, 800, 190)
+        self.assertEqual(beside([house(600, 40, "klevu")]), {2: ["klevu"]})
+        del roads[5]
         self.assertEqual((beside([]), beside(many, {})), ({}, {}))
 
 
