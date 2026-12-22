@@ -1813,6 +1813,7 @@ def _streets_in_session(lit, first: int, last: int, roads, addresses, incoming: 
                                      [s.key(n[0]) for n in c.names])
         return got
     new_item = {}                       # (id(commune), key) -> _To of the new name
+    tails = {}                          # id(commune) -> a new record behind the last of its data
     numbered = set()                    # ids of the records that got house numbers
     added = []                          # (the street as ``_NewStreet``, commune, name ref, record)
     named = (None, None)                # (a name's key, its records as ``_NameGrid``)
@@ -1923,6 +1924,8 @@ def _streets_in_session(lit, first: int, last: int, roads, addresses, incoming: 
             continue
         recs = s.blocks[block].records
         s.insert_record(block, next(i for i, r in enumerate(recs) if r is spot_record) + after, record, need)
+        if after and tails.get(id(c), s.hit(c.record.get(522))[0]) is spot_record:
+            tails[id(c)] = record
         c.names.insert(at, (text, name_page[0], name_page[1], [record]))
         texts.add(text)
         normalized.add(normalize_name(text))
@@ -2016,6 +2019,18 @@ def _streets_in_session(lit, first: int, last: int, roads, addresses, incoming: 
             for f in owner.fields:
                 if f.id == 43 and f.sub == 7 or (same and f.id == 42 and f.sub == 7):
                     f.value = last_name
+    # the last entry of a commune's data (field 522 of the commune and of its localities):
+    # a new street behind the last one, or a new crossing of the last one
+    for c in all_communes:
+        end = s.hit(c.record.get(522))
+        r = tails.get(id(c), end[0])
+        last = (r, r.items[-1] if r.items else None)
+        if last[0] is not end[0] or last[1] is not end[1]:
+            for town in [c.record] + [loc for loc, _ in c.localities]:
+                for f in town.fields:
+                    if f.id == 522:
+                        f.value = _To(*last)
+            count["ends_moved"] += 1
     # what only the search for the streets' records needed goes before the blocks are
     # written (the records by name and by place, the roads by place, the communes' names
     # as sets: Germany's update grew by 2.5 GB between its blocks decoded and here)

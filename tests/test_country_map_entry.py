@@ -331,6 +331,28 @@ class LuxembourgEntryTests(unittest.TestCase):
         old = next(n for n in bech.names if n[0] == text)
         self.assertIn(missing, lu._numbers(old[3][0]))
 
+    def test_a_new_street_behind_the_last_one_ends_the_commune(self):
+        """Field 522 of a commune and its localities is the last entry of its data (all
+        12,389 communes of eight countries). Latvia has communes whose data end with a
+        street record: a new last street, and a new crossing of the last one, move it."""
+        first, last = lu.country_blocks(self.lit, "LV")
+        s = lu.Session(self.lit, first, last)
+        commune = next(c for c in lu.communes(s) if c.usable and not c.localities
+                       and s.hit(c.record.get(522))[0].type == lu.STREET and len(c.names) > 1)
+        text, _, _, records = commune.names[-1]
+        x, y = s.native(records[0], records[0].get(34))
+        roads = [((x, y), (x + 300, y), 0, (), {"name": "Zzz iela"}), ((x, y), (x, y + 200), 0, (), {"name": text.title()})]
+        blocks = lu.update_streets(self.lit, first, last, roads, [], self.incoming, report := {})
+        self.assertEqual((report["added"], report["ends_moved"]), (1, 1))
+        after = lu.Session(lu.Patched(self.lit, blocks), first, last)
+        run = [r for b in after.blocks.values() for r in b.records if r.type != lu.END]
+        for k, r in enumerate(run):
+            if r.type == lu.TOWN and r.get(57) == 1:
+                end, item = after.hit(r.get(522))
+                self.assertIs(item, end.items[-1] if end.items else None)
+                n = next(n for n in range(k, len(run)) if run[n] is end) + 1
+                self.assertNotIn(run[n].type if n < len(run) else lu.TOWN, (lu.STREET, lu.GROUP))
+
     def test_a_name_the_original_has_without_a_street_record(self):
         """A name of a street list that leads to no street record: Lithuania's V19 list
         has one (it leads to a set, Dec 21). In the original it is let be, and counted; a
