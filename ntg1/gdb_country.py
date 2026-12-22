@@ -54,6 +54,9 @@ SIMPLIFY_STEPS = {1: 3.0, 2: 1.0, 3: 1.0, 4: 1.0}       # shape tolerance in gri
 SHORTEST_STEPS = 4.0                                    # shortest dead end from layer 2 up, in grid steps
 TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest tiles have 32,117 bytes and
                                                         # 1,418 elements (all 103,540 tiles of the file)
+# V19's fullest screen, where four tiles meet, as (bytes, points, road lines): a tile with more than a quarter of
+# one of these is divided while its cluster has room, so that no screen of rebuilt tiles is fuller
+SCREEN = {0: (107268, 39981, 3889), 1: (97164, 30023, 4174), 2: (83012, 28976, 3422)}
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
 # Of the settlements V19 names on layer 1 in Lithuania, 58 % have a road of that layer within 300 m and 69 % within
 # 500 m; with every village named, 33 and 42 %. One without a road that near gets the way to it from the layer's
@@ -1165,6 +1168,13 @@ class _Content:
         return (len(self.polygons) + len(self.fill) + len(self.lines) + len(self.kept) + len(self.new)
                 + len(self.points) + len(self.names))
 
+    def fills_a_screen(self, layer: int) -> bool:
+        """More points or lines than a quarter of the original's fullest screen (``SCREEN``)."""
+        _, points, lines = SCREEN.get(layer, (0, math.inf, math.inf))
+        return 4 * (len(self.lines) + len(self.kept) + len(self.new)) > lines or 4 * (
+            sum(len(x[1]) for part in (self.polygons, self.fill, self.lines) for x in part)
+            + sum(len(x[2]) for part in (self.kept, self.new) for x in part) + len(self.points) + len(self.names)) > points
+
 
 def _assemble(c: _Content, raw: list, dictionary: dict, bits: int) -> tuple:
     """(tile bytes or ``Oversize``, element count) of a tile's content. ``raw``: the
@@ -1439,6 +1449,9 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
                        [(e, e.points, True) for e in others if e.form == FORM_POINT],
                        [(name, code, [at + (0,)]) for name, code, at in fresh if code is not None])
 
+    grown = bool(new or fill or fresh)      # a tile that gets nothing stays as it is
+    most = SCREEN.get(layer, (math.inf,))[0]
+
     def over(data, count: int) -> bool:
         return len(data) > TILE_BYTES or count > TILE_ELEMENTS
 
@@ -1511,11 +1524,14 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
         across = pot_x > pot_y              # a half: divided across x
         divisible = room is not None and room.tiles >= 1 and (pot_x if across else pot_y) > 0 \
             and pot_x - pot_y in (0, 1)
+        # for a screen no fuller than the original's: not with the last tiles a cluster may take,
+        # which are for those that do not fit
+        thinned = divisible and grown and 4 * room.tiles > CLUSTER_TILES.get(layer, 0)
         count = c.count()
         crowded = c.names and len(c.names) + sum(is_settlement(e.attribute) for e, _, _ in c.points) > IN_A_TILE.get(layer, count)
-        if not (divisible and (count > TILE_ELEMENTS or crowded)):
+        if not (divisible and (count > TILE_ELEMENTS or crowded) or thinned and c.fills_a_screen(layer)):
             data, count = _assemble(c, raw, dictionary, bits)
-            if not over(data, count):
+            if not over(data, count) and not (thinned and 4 * len(data) > most):
                 kept_in(c, count)
                 return [(dx, dy, pot_x, pot_y, bits, data)]
         if not divisible:

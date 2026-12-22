@@ -1,10 +1,13 @@
-"""The ways to the settlements that the map's layer 1 names (``gdb_country.ways_to``)."""
+"""The ways to the settlements that the map's layer 1 names (``gdb_country.ways_to``), and screens no fuller than V19's."""
 from __future__ import annotations
 
 import unittest
 from collections import Counter
+from unittest import mock
 
 from ntg1 import gdb_country as gc
+from ntg1.gdb_writer import build_gdb
+from tests.test_gdb_places import TileTests, gdb_of, tile_of
 
 X, Y = 1800000, 6080000             # Vilnius: 1 km is 1,113 units east and 998 north
 
@@ -74,6 +77,30 @@ class WayTests(unittest.TestCase):
         first = {roads[i][:2] for i in self.ways(roads, *places)[0]}
         turned = roads[::-1]
         self.assertEqual({turned[i][:2] for i in self.ways(turned, *places[::-1])[0]}, first)
+
+
+class ScreenTests(unittest.TestCase):
+    """Four tiles together have no more than V19's fullest screen: a tile that a build fills is divided before that."""
+    rebuild = TileTests.rebuild
+
+    def divided(self, screen: tuple, names: list, tiles: int = 490) -> int:
+        gdb = gdb_of([tile_of(TileTests.OLD, 190)] + [tile_of([])] * 3)
+        with mock.patch.object(gc, "SCREEN", {0: screen}), mock.patch.object(gc, "CLUSTER_TILES", {0: tiles}):
+            out = self.rebuild(gdb, names)
+        build_gdb(gdb, out)
+        new = out.get((0, 0, 0), b"")
+        return 1 if isinstance(new, bytes) else len(new)
+
+    def test_a_tile_that_gets_more_than_its_share_is_divided(self):
+        name = [("KENA", 0x49, (9, 9))]
+        plenty = 10 ** 6
+        self.assertEqual(self.divided((plenty, plenty, plenty), name), 1)
+        self.assertEqual(self.divided((plenty, plenty, 4 * 190), name), 1)
+        self.assertGreater(self.divided((plenty, plenty, 4 * 189), name), 1)        # lines
+        self.assertGreater(self.divided((plenty, 4 * 200, plenty), name), 1)        # points
+        self.assertGreater(self.divided((4 * 1000, plenty, plenty), name), 1)       # bytes
+        self.assertEqual(self.divided((4 * 1000, plenty, plenty), []), 1)           # nothing new: left as it is
+        self.assertEqual(self.divided((4 * 1000, plenty, plenty), name, 4), 1)      # the cluster's last tiles are for others
 
 
 if __name__ == "__main__":
