@@ -29,6 +29,7 @@ from array import array
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from itertools import islice
 from typing import Optional
 
 from .gdb import (FORM_POINT, FORM_POLYGON, FORM_POLYLINE, NO_NAME, TILE_STRING_BASE, Element, GdbError, TileEntry,
@@ -632,26 +633,28 @@ class Segments:
     def __iter__(self):
         return (self[i] for i in range(len(self)))
 
-    def even_categories(self) -> None:
-        """``_even_categories``, in place."""
+    def even_categories(self, start: int = 0) -> None:
+        """``_even_categories`` of the segments from ``start``, in place."""
         ax, ay, bx, by, cat, flags = self.ax, self.ay, self.bx, self.by, self.cat, self.flags
         length = defaultdict(Counter)
-        for i, k in enumerate(self.numbers):
+        for i, k in islice(enumerate(self.numbers), start, None):
             if k and not flags[i] & 2:
                 d = math.hypot(bx[i] - ax[i], by[i] - ay[i])
                 for n in self.number_sets[k]:
                     length[n][cat[i]] += d
         usual = {n: max(1, c.most_common(1)[0][0]) for n, c in length.items()}
         lowest = [min([8] + [usual[n] for n in numbers if n in usual]) for numbers in self.number_sets]
-        for i, k in enumerate(self.numbers):
+        for i, k in islice(enumerate(self.numbers), start, None):
             if k and not flags[i] & 2 and lowest[k] < cat[i] != 7:
                 cat[i] = lowest[k]
 
 
-def packed_segments(roads, shields: dict) -> Segments:
+def packed_segments(roads, shields: dict, out: Optional[Segments] = None) -> Segments:
     """``segments`` of built roads as ``Segments``; the roads are read one after another
-    (an iterator will do: a country's are never one list)."""
-    out = Segments()
+    (an iterator will do: a country's are never one list). ``out``: another country's
+    segments, to add these to."""
+    out = Segments() if out is None else out
+    start = len(out)
     names, numbers = {}, {}
     for a, b, word, pair, tags in roads:
         if a == b:
@@ -668,7 +671,7 @@ def packed_segments(roads, shields: dict) -> Segments:
         ramp = bool(at.ramp) or str((tags or {}).get("highway", "")).endswith("_link")
         out.append((a, b, cat, (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0), sign, names[raw],
                     numbers[ref], bool(at.roundabout), ramp, False))
-    out.even_categories()
+    out.even_categories(start)
     return out
 
 
@@ -1446,18 +1449,26 @@ def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left
     ``left_out``: those segments already found, from several extracts for example;
     ``land_use``: ``gdb_areas.land_use`` items or a ``LandUseIndex``, for built-up areas;
     ``workers``, ``part``: ``rebuild_area``'s). ``report["map"]`` gets the counts per layer."""
-    area = report_area(report)
+    sides = dict(report["sides"].items())
+    area = report_area({"sides": sides})
     box = area_box(area)
-    shields = shield_letters(gdb, box, area, workers=workers)
-    # in arrays, a tile's roads after another: a country's segments are never a list
-    segs = packed_segments((r for v in report.values() if isinstance(v, dict) and "roads" in v for r in v["roads"]),
-                           shields)
+    stats = report.setdefault("map", {})
+    # country by country: the shields differ, and so do the roads of one number
+    country_of = {t: c for c, tiles in report.get("country_tiles", {}).items() for t in tiles}
+    roads = {}
+    for t, v in report.items():
+        if isinstance(v, dict) and "roads" in v:
+            roads.setdefault(country_of.get(t), []).append(t)
+    segs, stats["shields"] = Segments(), {}
+    for c, tiles in roads.items():
+        own = area if len(roads) == 1 else Area([sides[t] for t in tiles])
+        shields = stats["shields"][c] = shield_letters(gdb, area_box(own), own, workers=workers)
+        # in arrays, a tile's roads after another: a country's segments are never a list
+        packed_segments((r for t in tiles for r in report[t]["roads"]), shields, segs)
     if osm is not None:
         from .osm_tile import wanted
         segs.extend(left_out_segments(osm, area, wanted(include) if include is not None else None))
     segs.extend(left_out or [])
-    stats = report.setdefault("map", {})
-    stats["shields"] = shields
     if land_use is not None and not isinstance(land_use, gdb_areas.LandUseIndex):
         land_use = gdb_areas.LandUseIndex(land_use)
     return rebuild_area(gdb, segs, area, box, report=stats, progress=progress, land_use=land_use,

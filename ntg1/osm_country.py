@@ -785,7 +785,7 @@ def prune_cache(cache: str, started: float, days: Optional[float] = None) -> tup
 
 class _Aside:
     """A part of the build's report in a file while the process that holds the report
-    only waits for others: ``values()`` reads it (for ``gdb_country.report_area``), and
+    only waits for others: ``values()`` and ``items()`` read it (for ``gdb_country``), and
     ``back()`` gives it again and removes the file. The tiles' areas (``report["sides"]``)
     are read by destination entry for its input and by the map, each in its own process;
     under them, in the main process, they were a third of what it held beside a
@@ -811,6 +811,9 @@ class _Aside:
 
     def values(self):
         return self.back().values()
+
+    def items(self):
+        return self.back().items()
 
     def close(self) -> None:
         try:

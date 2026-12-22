@@ -127,6 +127,39 @@ class ERoadTests(unittest.TestCase):
             self.assertEqual([s[6] for s in segs], [(("¸", "E85"),), (("¹", "A1"),), (("¸", "E67"),)])
 
 
+class CountriesTests(unittest.TestCase):
+    """Countries built together: each has the shields of its own original roads."""
+
+    def test_each_country_has_its_own_shields(self):
+        from unittest import mock
+        from ntg1.osm_country import _Aside
+        from ntg1.osm_tile import Sides
+        # two countries' tiles side by side, as Lithuania and Estonia: both have a road 141, one writes E numbers
+        gdb, _ = a_map([[roads("º§141", "º§102")], [roads("·§141", "·§103", "´§E20", "´§E20", "´§E20")]])
+        own = lambda k: [(k * SIZE + x, 10 + i) for x in (10, 90) for i in range(5)]
+        sides = {"ED722_LT00": Sides(own(0), own(1)), "ED722_EE00": Sides(own(1), own(0))}
+        road = lambda k, word, **tags: ((k * SIZE, 0), (k * SIZE + 900, 0), word, (), {"highway": "primary", **tags})
+        report = {"ED722_LT00": {"roads": [road(0, 1, ref="141", int_ref="E 67"), road(0, 3, ref="A9")]},
+                  "ED722_EE00": {"roads": [road(1, 2, ref="141", int_ref="E 20"), road(1, 3, ref="141")]},
+                  "country_tiles": {"LT": ["ED722_LT00"], "EE": ["ED722_EE00"]}, "sides": _Aside(sides)}
+        self.addCleanup(report["sides"].close)
+        with mock.patch.object(gc, "rebuild_area", lambda gdb, segs, area, box, **_: (list(segs), len(area.sides))):
+            segs, areas = gc.gdb_for_tiles(gdb, report)
+        self.assertEqual(areas, 2)
+        self.assertEqual(report["map"]["shields"], {"LT": {"###": "º"}, "EE": {"E": "´", "E20": "´", "###": "·"}})
+        self.assertEqual([s[6] for s in segs], [(("º", "141"),), (), (("´", "E20"),), (("·", "141"),)])
+        self.assertEqual([s[2] for s in segs], [1, 3, 2, 3])        # the 141 of the one does not even the other's
+
+    def test_one_area_as_before(self):
+        from unittest import mock
+        from ntg1.osm_tile import Sides
+        gdb, _ = a_map([[roads("º§141")]])
+        report = {"ED722_LT00": {"roads": [((0, 0), (900, 0), 1, (), {"highway": "primary", "ref": "141"})]},
+                  "sides": {"ED722_LT00": Sides([(10, 10), (90, 10)], [])}}          # a group's report names no countries
+        with mock.patch.object(gc, "rebuild_area", lambda gdb, segs, area, box, **_: list(segs)):
+            self.assertEqual([s[6] for s in gc.gdb_for_tiles(gdb, report)], [(("º", "141"),)])
+
+
 class LabelTests(unittest.TestCase):
     SHIELDS = {"###": "º", "E": "¸", "A": "¹"}
 

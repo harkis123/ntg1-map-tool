@@ -658,6 +658,10 @@ road).
   Luxembourg 9 and 13, Bulgaria 48 and 131, Czechia 3 and 45), and
   `road_numbers` prefers the E numbers that the original has there (not
   Belgium's E46, whose roads show `N89`). OSM has them in `int_ref`.
+- **Countries built together** each have their own letters and their own rule
+  for E numbers (`gdb_for_tiles`): one letter for all would be Lithuania's `¸`
+  on every E road of the Baltic states, and Belgium's plate on the N roads of
+  the Netherlands and Luxembourg.
 
 | Country | Shield letters on V19 |
 |---|---|
