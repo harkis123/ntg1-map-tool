@@ -548,32 +548,35 @@ class Book:
         return out
 
     def estimate(self, r) -> int:
-        """The bytes of a record, about: a new one's from its parts, as they come out in
-        Lithuania's blocks (names in tokens take half their letters)."""
+        """The bytes of a record, about: a new one's from its parts, as they came out in
+        Lithuania's 111 blocks (a name takes 5 bytes and a sixth of its own letters, the
+        others are in tokens): all together within 1%."""
         if self.s.where[id(r)] != NEW:
             return self.size[id(r)]
         n = len(r.items)
         if r.type == PAGE:
-            size, prev = 5 + 3.5 * n, b""
+            size, prev = 6 + 5 * n, b""
             for raw in self.s.page_raws(r):
                 k = 0
                 while k < min(len(prev), len(raw), 7) and prev[k] == raw[k]:
                     k += 1
-                size, prev = size + 0.6 * (len(raw) - k), raw
+                size, prev = size + 0.18 * (len(raw) - k), raw
             return round(size)
         if r.type == STREET:
             numbers = r.get(52, 10)
-            return round(6 + 2 * n + (1 + 1.2 * len(numbers.items) if numbers is not None else 0))
-        return {TOWN: 38 + 3 * n, CENTRE: 10, INDEX: 11 + 2 * n, SET: 5 + 4 * n, GROUP: 2 + 2 * n}.get(
+            return round(6 + 1.4 * n + (1.4 * len(numbers.items) if numbers is not None else 0))
+        return {TOWN: 38 + 3 * n, CENTRE: 10, INDEX: 11 + 2 * n, SET: round(9 + 2.5 * n), GROUP: 4 + n if n else 2}.get(
             r.type, self.size.get(id(r), 40))
 
     def pack(self, run: list) -> int:
-        """Cut the run (``order``) into the country's blocks, each filled up to a few
-        kilobytes below the largest block of the file. A block takes the grid (the step
+        """Cut the run (``order``) into the country's blocks, each filled up to three
+        kilobytes below the largest block of the file (what comes out larger than that is
+        handed on by ``Session.finish``): the file's 174 directories have room for 143 more
+        blocks, for all the countries of a build. A block takes the grid (the step
         stays, the origin and the width follow the positions) and the tokens of the old
         block that most of it comes from. Returns the blocks used."""
         s = self.s
-        cap = s.limit - 4 * MARGIN - 1000       # a token table takes up to a kilobyte
+        cap = s.limit - 2 * MARGIN - 1000       # a token table takes up to a kilobyte
         parts, part, size = [], [], 0
         for r in run:
             n = self.estimate(r)
@@ -1955,7 +1958,7 @@ def enter(lit, first: int, last: int, settled: tuple, incoming: dict, roads: tup
     base = Patched(lit, dict(blocks)) if blocks else lit
     limit = max(size for _, size in base.blocks())
     sizes = [size for _, size in base.blocks()][first:last + 1]
-    cap = limit - 4 * MARGIN - 1000
+    cap = limit - 2 * MARGIN - 1000
     need = sum(sizes) + 115 * len(atlas.settlements) + 40 * len(homes.points) // 25
     extra = max(0, -(-need // cap) + 2 - len(sizes))
     out = dict(blocks or {})
