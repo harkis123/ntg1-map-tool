@@ -91,6 +91,21 @@ class DiscTests(unittest.TestCase):
         self.assertEqual(mm[40:40 + 3 * 286], mmi[40:40 + 3 * 286])
         self.assertEqual(no.aux_table(mm), no.aux_table(mmi))
 
+    def test_dictionary_starts_where_the_vendors_does(self):
+        """An odd number of names: two bytes 0 between the words and the dictionary."""
+        odd = {}
+        for m in self.disc.members:
+            if not m.name.startswith("ED722_L") or not m.name.endswith("_1.xac"):
+                continue
+            s = next(x for x in self.disc.inspect(m).sections if x.name == "ZE-NAMEN")
+            ze = self.disc.read(m.offset + s.offset, s.size)[20:]
+            count, dictionary = unpack_from(">I", ze, 16)[0], unpack_from(">I", ze, 32)[0]
+            new = no.write_names(ze, no.read_names(ze))
+            self.assertEqual(unpack_from(">I", new, 32)[0], dictionary, m.name)
+            self.assertEqual(dictionary % 4, 0, m.name)
+            odd[count % 2] = odd.get(count % 2, 0) + 1
+        self.assertGreater(min(odd[0], odd[1]), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

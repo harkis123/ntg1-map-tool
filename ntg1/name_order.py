@@ -285,6 +285,7 @@ def write_names(payload: bytes, records: list) -> bytes:
     out += anchors
     new_words_at = len(out)
     out += pack(">%dH" % total, *words)
+    out += bytes(-len(out) % 4)             # the dictionary starts on four bytes on every NAVTEQ tile
     new_dict_at = len(out)
     out += payload[dict_at:dict_at + 2500]
     new_enc_at = len(out)
