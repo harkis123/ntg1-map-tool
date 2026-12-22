@@ -963,21 +963,35 @@ class PagedList:
         """What each index holds by the rule: [(index, count, first, [(letter, target)])];
         a target is (record, item or None). An index lists the letters that follow its
         prefix, in list order; a letter leads to its own index if it has one, else to the
-        page that starts with its first name, else to that name."""
+        page that starts with its first name, else to that name. The prefix of a letter's
+        index is all that its names have in common (``KELMIJOS SODU `` right under ``KEL``
+        in Vilnius); a name that is the prefix itself has an empty letter, which leads to
+        the name (``BOR`` in Poland's towns)."""
         entries = self.entries()
         prefixes = {self._prefix(ix): ix for ix in self.indexes}
         out = []
         for ix in self.indexes:
             p = self._prefix(ix)
             group = [e for e in entries if e[0].startswith(p)]
+            under = {}                          # letter -> what the names of the group that have it next start with
+            for text, _, _ in group:
+                c, known = text[len(p):len(p) + 1], under.get(text[len(p):len(p) + 1], text)
+                n = len(p)
+                while n < min(len(known), len(text)) and known[n] == text[n]:
+                    n += 1
+                under[c] = known[:n]
             letters, seen = [], set()
             for text, page, item in group:
-                if len(text) <= len(p) or text[len(p)] in seen:
+                c = text[len(p):len(p) + 1]
+                if c in seen:
                     continue
-                seen.add(text[len(p)])
-                sub = prefixes.get(p + text[len(p)])
+                seen.add(c)
+                if not c:
+                    letters.append((b"", (page, item)))
+                    continue
+                sub = prefixes.get(p + c) or prefixes.get(under[c])
                 target = (sub, None) if sub is not None else ((page, None) if page.items[0] is item else (page, item))
-                letter = ord(text[len(p)])      # stored as a number below 0x80, else as one byte
+                letter = ord(c)                 # stored as a number below 0x80, else as one byte
                 letters.append((letter if letter < 0x80 else bytes((letter,)), target))
             out.append((ix, len(group), (group[0][1], group[0][2]) if group else None, letters))
         return out
