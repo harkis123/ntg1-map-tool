@@ -193,12 +193,20 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(word & 0x03000000, 0x02000000)     # template bit 25
 
     def test_a_few_links_with_pair_words_do_not_speak_for_all(self):
-        lane = {"highway": "unclassified", "surface": "gravel"}
-        few = [(link(unpaved=True), lane, 0x410110C4, (0x8000, 0x2000))] * 4        # roads of a rest area
-        rows = few + [(link(unpaved=True), lane, 0x010110C4, ())] * 9
-        self.assertEqual(ae.encode(link(unpaved=True), lane, ae.Templates.learn(rows))[1], (0x2, 0))
-        self.assertEqual(ae.encode(link(unpaved=True), lane, ae.Templates.learn(few))[1], (0x2, 0x2000))
+        track = {"highway": "track", "surface": "gravel"}
+        few = [(link(unpaved=True), track, 0x410110C6, (0x8000, 0x2000))] * 4       # roads of a rest area
+        rows = few + [(link(unpaved=True), track, 0x010110C6, ())] * 9
+        self.assertEqual(ae.encode(link(unpaved=True), track, ae.Templates.learn(rows))[1], (0x2, 0))
+        self.assertEqual(ae.encode(link(unpaved=True), track, ae.Templates.learn(few))[1], (0x2, 0x2000))
         self.assertEqual(ae.encode(link(), {"highway": "unclassified"}, ae.Templates.learn(rows))[1], ())
+
+    def test_only_class_6_is_marked_unpaved(self):
+        gravel = {"surface": "gravel"}
+        for highway, want in (("track", (0x2, 0)), ("service", (0x2, 0)), ("unclassified", ()), ("tertiary", ()), ("residential", ())):
+            word, pair, _ = ae.encode(link(unpaved=True), dict(gravel, highway=highway))
+            self.assertEqual((pair, bool(word & 0x40000000)), (want, bool(want)), highway)
+        self.assertEqual(ae.encode(link(unpaved=True, bridge=True), dict(gravel, highway="unclassified"))[1], (0x400, 0))
+        self.assertEqual(ae.encode(link(unpaved=True), dict(gravel, highway="unclassified"), cls=6)[1], (0x2, 0))
 
     def test_kind_of_road(self):
         kind = lambda w: (w >> 10 & 7, w >> 13 & 1, w >> 16 & 3)         # with bits 16 and 17
@@ -255,6 +263,8 @@ class RuleTests(unittest.TestCase):
         w = ae.inherit(disc, (), link(direction="forward", speed_category=7),
                        {"highway": "residential", "oneway": "yes", "maxspeed": "30"})
         self.assertEqual((w & 0x18, (w >> 5) & 7, w & 0x10000), (0x08, 6, 0))
+        w = ae.inherit(0x220B0882, (), link(direction="forward"), {"highway": "primary", "oneway": "yes"})       # several lanes, no divider
+        self.assertEqual((w & 0x18, w & 0x10000), (0x08, 0x10000))
 
     def test_roundabout_never_inherits_a_plain_road(self):
         ring, road = {"highway": "tertiary", "junction": "roundabout"}, {"highway": "tertiary"}
