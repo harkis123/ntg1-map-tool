@@ -1761,7 +1761,7 @@ class _RoadGrid:
 
 def update_streets(lit, first: int, last: int, roads: list, addresses: list, incoming: dict,
                    report: Optional[dict] = None, places: list = (), budgets: Optional[dict] = None,
-                   spread: bool = True, tell=None, keep: Optional[dict] = None) -> dict:
+                   spread: bool = True, tell=None, keep: Optional[dict] = None, new_streets: bool = True) -> dict:
     """New bytes of every block that changes when the streets of ``roads`` (built roads:
     ``osm_xac.build_group``'s ``report[tile]["roads"]``) and the house numbers of
     ``addresses`` (``osm_house_numbers.address_points``) are brought into the country in
@@ -1772,6 +1772,8 @@ def update_streets(lit, first: int, last: int, roads: list, addresses: list, inc
     ``budgets``, ``spread``: see ``Session``. ``tell``: called now and then with (street
     pieces done, of all), for progress. ``keep``: a dict that gets, as "before", what
     ``check_update`` needs of the original (``_Kept``), unless it has one.
+    ``new_streets``: whether streets that the data lacks are added (``lit_places.enter``,
+    which knows the settlement of each house, adds them where it follows).
 
     The country's session lives in ``_streets_in_session`` and is gone when the blocks
     are written: the blocks outside the country are then decoded in the room it leaves
@@ -1781,7 +1783,7 @@ def update_streets(lit, first: int, last: int, roads: list, addresses: list, inc
     report = report if report is not None else {}
     count = Counter()
     blocks, remap, total, short, moved = _streets_in_session(lit, first, last, roads, addresses, incoming, count,
-                                                             places, budgets, spread, tell, keep)
+                                                             places, budgets, spread, tell, keep, new_streets)
     gc.collect()                        # a session's lists and its communes point at each other
     sources = set()
     for b in remap:
@@ -1803,7 +1805,8 @@ def update_streets(lit, first: int, last: int, roads: list, addresses: list, inc
 
 
 def _streets_in_session(lit, first: int, last: int, roads, addresses, incoming: dict, count: Counter, places,
-                        budgets: Optional[dict], spread: bool, tell, keep: Optional[dict]) -> tuple:
+                        budgets: Optional[dict], spread: bool, tell, keep: Optional[dict],
+                        new_streets: bool = True) -> tuple:
     """``update_streets`` in the country's session, up to its blocks: ({block: bytes} of
     the country's blocks that changed, ``Session.finish``'s map of the entries, the
     country's bytes now, the bytes refused for want of room, what spreading did).
@@ -1896,6 +1899,9 @@ def _streets_in_session(lit, first: int, last: int, roads, addresses, incoming: 
             continue
 
         # a street the data lacks
+        if not new_streets:
+            count["new_left_to_the_settlements"] += 1
+            continue
         centre = (sum(p[0] for p in st["points"]) / len(st["points"]), sum(p[1] for p in st["points"]) / len(st["points"]))
         anchor = _nearest(st["points"], centre)[1]
         best = grid.nearest(st["points"], anchor)
@@ -2184,8 +2190,9 @@ def lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points: 
     called now and then with (named road pieces done, of all, the pass: 0, and 1 or more
     for a country that is entered again in the blocks it moved to), for progress.
     ``settled``: the country's settlements and what its addresses say of them
-    (``lit_places.read``); those the data lacks are entered after the streets
-    (``lit_places.enter``, its counts in ``report["entry"]["places"]``)."""
+    (``lit_places.read``); those the data lacks, the new streets of all and the house
+    numbers are entered by ``lit_places.enter`` (its counts in ``report["entry"]["places"]``),
+    and the update only moves the records that are off their road."""
     from .latin import style_for
     with style_for(country if len(country) == 2 else ""):         # Cyrillic as the country writes it
         return _lit_for_tiles(lit, country, report, osm, incoming, points, move, tell, settled)
@@ -2202,6 +2209,11 @@ def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points,
             roads.extend(v["roads"])
 
     passes = []
+    # Where the settlements are known, ``lit_places.enter`` enters the streets and the numbers, by
+    # the settlement that each address names. Here a new street joins the commune and the locality
+    # of the nearest street record: 3,000 of Lithuania's were then in two communes, once in the
+    # neighbour's (V19: 486)
+    alone = settled is None
 
     def update(L, first: int, last: int, incoming: dict) -> tuple:
         # a block that comes out larger than the file's largest is done again with a lower
@@ -2218,8 +2230,9 @@ def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points,
             limit); and the file of what the check needs of the original, if this made it."""
             stats, mine = {}, dict(keep)
             try:
-                out = update_streets(L, first, last, roads, addresses, incoming, stats, places=places,
-                                     budgets=budgets, tell=say, keep=mine), stats
+                out = update_streets(L, first, last, roads, addresses if alone else Points(), incoming, stats,
+                                     places=places if alone else (), budgets=budgets, tell=say, keep=mine,
+                                     new_streets=alone), stats
             except BlockTooLarge as e:      # as a value: the exception does not come across whole
                 out = None, (e.block, e.size, e.limit)
             made = mine.get("before") if "before" not in keep else None
