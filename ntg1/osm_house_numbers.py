@@ -104,19 +104,36 @@ def _scale(lat_native: float) -> float:
     return (111320 / 72000 * math.cos(math.radians(lat))) / (111320 * 0.000009)
 
 
-def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None) -> tuple:
-    """Assign points to links. ``nodes``: id -> (x, y); ``links``: id -> (a, b);
-    ``street_links``: name ID -> [link ids]; ``street_ids(street)``: the name IDs of the
-    streets of that name (one each: ``street_records``), of which the nearest gets the
-    number. ``piece``: {(name ID, link id): k} where one name ID has several streets apart;
-    a number is placed once on each. Returns ({(name ID, link id): {"L": set, "R": set}},
-    unplaced count)."""
-    best_of = {}                        # (name ID, its street, number) -> (distance, link, side)
-    unplaced = 0
+def near_to(roads):
+    """A quick test for a point: False when it is farther than ``MAX_M`` from each of the
+    ``roads`` [(a, b)] (native units), by a grid of that size. Most houses of a tile's
+    extract are the neighbours' (340,000 of 405,000 in ``LT0B``)."""
+    roads = list(roads)
+    top = max((abs(p[1]) for r in roads for p in r), default=0)     # fewest metres per unit west-east
+    cx = int(MAX_M / (111320 / 72000 * math.cos(math.radians(top * 0.000009)))) + 2
+    cy = int(MAX_M / (111320 * 0.000009)) + 2
+    cells = set()
+    for (ax, ay), (bx, by) in roads:
+        n = max(abs(bx - ax) // cx, abs(by - ay) // cy) // 4 + 1    # a long one in parts: the box of a ferry line is a sea
+        for k in range(n):
+            (x0, x1), (y0, y1) = (sorted((a + (b - a) * k // n, a + (b - a) * (k + 1) // n)) for a, b in ((ax, bx), (ay, by)))
+            cells.update((gx, gy) for gx in range(x0 // cx - 1, x1 // cx + 2) for gy in range(y0 // cy - 1, y1 // cy + 2))
+    return lambda p: (p[0] // cx, p[1] // cy) in cells
+
+
+def nearest_links(points: list, nodes: dict, links: dict, street_links: dict, street_ids):
+    """For each of the ``points`` [((x, y), street, ...)] the nearest link that has a street
+    of its name: (metres, link id, side "L" or "R", name ID), or None when that is farther
+    than ``MAX_M``. ``nodes``: id -> (x, y); ``links``: id -> (a, b); ``street_links``: name
+    ID -> [link ids]; ``street_ids(street)``: the name IDs of the streets of that name."""
     reach = MAX_M / (111320 * 0.000009)             # south-north, native units
-    for (x, y), street, number in points:
+    near = near_to([tuple(nodes[n] for n in links[lid]) for lid in {lid for lids in street_links.values() for lid in lids}])
+    for (x, y), street, *_ in points:
+        if not near((x, y)):
+            yield None
+            continue
         k = _scale(y)
-        best = nid = None
+        best = None
         for i, lid in ((i, lid) for i in street_ids(street) for lid in street_links.get(i, ())):
             a, b = links[lid]
             (ax, ay), (bx, by) = nodes[a], nodes[b]
@@ -128,13 +145,26 @@ def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids
             t = 0.0 if L == 0 else max(0.0, min(1.0, (px * dx + py * dy) / L))
             d = math.hypot(px - t * dx, py - t * dy) * 111320 * 0.000009
             if best is None or d < best[0]:
-                best, nid = (d, lid, "L" if dx * py - dy * px > 0 else "R"), i
-        if best is None or best[0] > MAX_M:
+                best = d, lid, "L" if dx * py - dy * px > 0 else "R", i
+        yield best if best is not None and best[0] <= MAX_M else None
+
+
+def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None) -> tuple:
+    """Assign points [((x, y), street, number, ...)] to links: each number to the nearest
+    street of its name (``nearest_links``; one name has several name IDs,
+    ``street_records``). ``piece``: {(name ID, link id): k} where one name ID has several
+    streets apart; a number is placed once on each. Returns ({(name ID, link id): {"L": set,
+    "R": set}}, unplaced count)."""
+    best_of = {}                        # (name ID, its street, number) -> (distance, link, side)
+    unplaced = 0
+    for (_, _, number, *_), best in zip(points, nearest_links(points, nodes, links, street_links, street_ids)):
+        if best is None:
             unplaced += 1
             continue
-        spot = nid, piece.get((nid, best[1])) if piece else None, number
-        if spot not in best_of or best[0] < best_of[spot][0]:
-            best_of[spot] = best        # a number tagged twice (entrance and building)
+        off, lid, side, nid = best
+        spot = nid, piece.get((nid, lid)) if piece else None, number
+        if spot not in best_of or off < best_of[spot][0]:
+            best_of[spot] = off, lid, side      # a number tagged twice (entrance and building)
     found = defaultdict(lambda: {"L": set(), "R": set()})
     for (nid, _, number), (_, lid, side) in best_of.items():
         found[(nid, lid)][side].add(number)

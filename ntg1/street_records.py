@@ -43,6 +43,7 @@ import math
 
 from .lit_update import JOIN_M
 from .name_order import NO_PARENT, NameRecord
+from .osm_house_numbers import near_to
 
 STREET, VILLAGE = 11, 9                 # low byte of a name's class
 VILLAGE_M = 200.0
@@ -130,8 +131,10 @@ def village_roads(points: list, roads: dict, named) -> dict:
     if not points or not roads:
         return {}
     ids, votes = list(roads), collections.defaultdict(collections.Counter)
-    near = _Near([roads[i] for i in ids])
+    near, beside = _Near([roads[i] for i in ids]), near_to(roads.values())
     for (x, y), place, _ in points:
+        if not beside((x, y)):          # most are the neighbour tiles'; the rings of cells to the nearest road are many
+            continue
         k, off = near(x, y)
         if off <= JOIN_M and ids[k] not in named:
             votes[ids[k]][place] += 1

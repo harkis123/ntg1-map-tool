@@ -81,6 +81,25 @@ class RuleTests(unittest.TestCase):
         found, unplaced = ohn.place([((1720200, 6120250), "X", 5)], nodes, links, {7: [1], 8: [2]}, lambda s: [7, 8])
         self.assertEqual((found, unplaced), ({(8, 2): {"L": set(), "R": {5}}}, 0))
 
+    def test_near_to_leaves_out_no_point_within_reach(self):
+        """At every latitude of Europe, along a road and all around its ends, a street and a ferry line: a point within
+        ``MAX_M`` may be near, one ten times as far beside it is not."""
+        from math import cos, hypot, radians, sin
+        for lat in (35.0, 54.7, 71.0):
+            for x, y, east, north in ((1720000, round(lat / 0.000009), 900, 500), (-400123, round(lat / 0.000009), 61000, -83000),
+                                      (1720000, round(lat / 0.000009), 0, 0), (400123, round(lat / 0.000009), -40, 25000)):
+                mx, my, long = 111320 / 72000 * cos(radians(y * 0.000009)), 111320 * 0.000009, hypot(east, north) or 1
+                near = ohn.near_to([((x, y), (x + round(east / mx), y + round(north / my))), ((x + 900000, y), (x + 900001, y))])
+                spot = lambda along, off, turn: (x + round((east * along + off * cos(radians(turn))) / mx), y + round((north * along + off * sin(radians(turn))) / my))
+                for along in [k / 40 for k in range(41)]:
+                    for turn in range(0, 360, 30):
+                        self.assertTrue(near(spot(along, ohn.MAX_M - 2, turn)), (lat, east, along, turn))
+                    aside = -north / long, east / long          # square to the road
+                    if long > 1:
+                        self.assertFalse(near((x + round((east * along + 10 * ohn.MAX_M * aside[0]) / mx),
+                                               y + round((north * along + 10 * ohn.MAX_M * aside[1]) / my))), (lat, east, along))
+        self.assertFalse(ohn.near_to([])((0, 0)))
+
     def test_append_groups_decodes(self):
         rec0 = bytes([0x01, 5, 0x40, 0x10, 0x00])       # number 5 left, block 0 word 16
         sec = _section([rec0, b""])
