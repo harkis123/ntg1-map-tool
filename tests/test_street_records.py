@@ -1,12 +1,15 @@
 """The street record of a road in a tile's name table (ntg1/street_records.py)."""
 from __future__ import annotations
 
+import collections
 import unittest
+from unittest import mock
 
 from tests import support  # noqa: F401  (puts the repo on sys.path)
 
 from ntg1 import osm_house_numbers as ohn
 from ntg1 import street_records as sr
+from ntg1.core import Section
 from ntg1.latin import style_for
 from ntg1.model_osm import normalize_name
 from ntg1.name_order import NO_PARENT, NameRecord, with_pieces, with_street_bits
@@ -135,7 +138,7 @@ class AssignTests(unittest.TestCase):
             self.assertEqual([self.r.ids(n) for n in ("Klevų g.", "KLEVU GATVE", "Liepų gatvė", "Pušų g.")], [[8, 9], [8, 9], [4, 5], []])
 
     def test_one_name_twice_in_one_place_is_one_record(self):
-        """Two streets of one name, neither in a village of the disc: both are the town's."""
+        """Two streets of one name, neither in a village of the disc, no house on them: both are the town's."""
         names, added = self.assign({1: road(1000, 0, 1100, 0) + ("Klevų g.", []), 2: road(2000, 0, 2100, 0) + ("Klevų g.", [])})
         self.assertEqual([(r.text, r.parent & NO_PARENT) for r in added], [("KLEVU GATVE", TOWN)])
         self.assertEqual(names, {1: [7], 2: [7]})
@@ -158,6 +161,137 @@ class AssignTests(unittest.TestCase):
         names, added = self.assign({1: road(0, 60, 400, 60) + ("„–“", [])})
         self.assertEqual((names, added), ({1: []}, []))
         self.assertEqual(dict(self.r.counts), {"not writable": 1})
+
+
+def houses(name: str, point: tuple, *numbers, town=None) -> list:
+    """Houses at one point; ``town``: as OSM writes it."""
+    return [(point, name, n) + ((town,) if town else ()) for n in numbers]
+
+
+class HouseTests(unittest.TestCase):
+    """What the houses say of their street: its town, and the numbers that no record can have twice.
+    ALYVU GATVE in ALPHA, BERZU GATVE in BETA, 2.6 km apart, and new streets called KLEVU GATVE."""
+
+    LINKS = [road(0, 0, 400, 0) + ([4],), road(3000, 0, 3400, 0) + ([5],)]
+    # two streets that nothing but their houses tell apart: farther than 200 m from both villages, so the town's
+    ROADS = {1: road(1000, 0, 1100, 0) + ("Klevų g.", []), 2: road(2000, 0, 2100, 0) + ("Klevų g.", [])}
+    ONE, TWO = at(1050, 20), at(2050, 20)       # a house on each
+
+    def given(self, roads: dict, lived: list, more: tuple = (), links: list = LINKS, numbers=None) -> tuple:
+        """({road: [(text, place)]}, the counts); ``more``: other streets of the disc, 6 the first."""
+        recs = places() + [street("ALYVU GATVE", VILLAGE_A), street("BERZU GATVE", VILLAGE_B), *more]
+        with style_for("LT"):
+            r = sr.Records(recs, CLASSES, links, normalize_name, disc_text, numbers)
+            names, added = r.assign(roads, houses=lived)
+        said = [(x.text, x.parent & NO_PARENT) for x in recs + added]
+        self.assertEqual(len(set(said)), len(said))         # no two of a name in a place
+        self.added = len(added)
+        return {k: [said[i] for i in ids] for k, ids in names.items()}, dict(r.counts)
+
+    def places_of(self, *a, **k) -> tuple:
+        """The place of each road's KLEVU GATVE, and the counts."""
+        names, counts = self.given(*a, **k)
+        self.assertEqual({text for some in names.values() for text, _ in some}, {"KLEVU GATVE"})
+        return {k: [p for _, p in some] for k, some in names.items()}, counts
+
+    def test_streets_with_other_numbers_share_the_record_of_their_place(self):
+        lived = houses("Klevų g.", self.ONE, 1, 3, 5) + houses("Klevų gatvė", self.TWO, 7, 9)
+        self.assertEqual(self.places_of(self.ROADS, lived), ({1: [TOWN], 2: [TOWN]}, {"new": 2}))
+
+    def test_a_number_on_both_streets_makes_two_records(self):
+        """Else the unit would show the one house 5 for both. The other record is of the nearest place around."""
+        lived = houses("Klevų g.", self.ONE, 1, 3, 5) + houses("Klevų gatvė", self.TWO, 5, 7)
+        self.assertEqual(self.places_of(self.ROADS, lived), ({1: [TOWN], 2: [VILLAGE_B]}, {"new": 1, "around": 1}))
+        lived = houses("Klevų g.", self.ONE, 5) + houses("Klevų gatvė", self.TWO, 5, 7)     # the one with more houses keeps the place
+        self.assertEqual(self.places_of(self.ROADS, lived), ({1: [VILLAGE_A], 2: [TOWN]}, {"new": 1, "around": 1}))
+
+    def test_a_number_twice_on_one_street_is_one_street(self):
+        """5 and 5A, or a house and its entrance; and a road of the same street 250 m on."""
+        roads = {1: self.ROADS[1], 2: road(1350, 0, 1450, 0) + ("Klevų g.", [])}
+        lived = houses("Klevų g.", self.ONE, 5, 5) + houses("Klevų g.", at(1400, 20), 5)
+        self.assertEqual(self.places_of(roads, lived), ({1: [TOWN], 2: [TOWN]}, {"new": 1}))
+
+    def test_houses_of_another_street_do_not_count(self):
+        lived = houses("Klevų g.", self.ONE, 5) + houses("Ąžuolų g.", self.TWO, 5) + houses("Klevų g.", at(2050, 320), 5) + houses(
+            "Klevų g.", at(9000, 9000), 5)              # another name, 320 m off, a village of the next tile
+        self.assertEqual(self.places_of(self.ROADS, lived), ({1: [TOWN], 2: [TOWN]}, {"new": 2}))
+
+    def test_the_numbers_a_record_has_on_the_disc(self):
+        """KLEVU GATVE of ALPHA (record 6) has a road on the disc and 5 as a number; the new street is
+        beside another street of ALPHA, 1 km from it."""
+        more, links = (street("KLEVU GATVE", VILLAGE_A),), self.LINKS + [road(0, 1000, 400, 1000) + ([6],)]
+        roads = {1: road(0, 60, 400, 60) + ("Klevų g.", [])}
+        self.assertEqual(self.places_of(roads, houses("Klevų g.", at(200, 80), 7), more, links, {6: {1, 3, 5}}), ({1: [VILLAGE_A]}, {"place": 1}))
+        self.assertEqual(self.added, 0)
+        self.assertEqual(self.places_of(roads, houses("Klevų g.", at(200, 80), 5), more, links, {6: {1, 3, 5}}), ({1: [VILLAGE_B]}, {"around": 1}))
+        # the numbers its road gets from OSM are the record's as well
+        roads[2] = road(0, 1000, 400, 1000) + ("Klevų g.", [6])
+        lived = houses("Klevų g.", at(200, 80), 5) + houses("Klevų g.", at(200, 1020), 5)
+        self.assertEqual(self.places_of(roads, lived, more, links), ({1: [VILLAGE_B], 2: [VILLAGE_A]}, {"around": 1}))
+
+    def test_no_place_left(self):
+        """Every place with streets has a KLEVU GATVE: the record of the street's own place takes it, and it is counted."""
+        more = (street("KLEVU GATVE", VILLAGE_A), street("KLEVU GATVE", VILLAGE_B))
+        links = self.LINKS + [road(0, 1000, 400, 1000) + ([6],), road(3000, 1000, 3400, 1000) + ([7],)]
+        roads, lived = {1: road(0, 60, 400, 60) + ("Klevų g.", [])}, houses("Klevų g.", at(200, 80), 5)
+        self.assertEqual(self.places_of(roads, lived, more, links, {6: {5}, 7: {5}}), ({1: [VILLAGE_A]}, {"shared": 1}))
+        # the same where the tile has no number left for a record of its own
+        both = houses("Klevų g.", self.ONE, 5) + houses("Klevų g.", self.TWO, 5)
+        with mock.patch.object(sr, "MOST_NAMES", 7):            # 6 names and two streets
+            self.assertEqual(self.places_of(self.ROADS, both), ({1: [TOWN], 2: [TOWN]}, {"new": 1, "shared": 1}))
+        with mock.patch.object(sr, "MOST_NAMES", 8):
+            self.assertEqual(self.places_of(self.ROADS, both)[1], {"new": 1, "around": 1})
+
+    def test_the_next_part_of_a_street_before_another_street_of_its_place(self):
+        """A piece 250 m behind the end of ALPHA's KLEVU GATVE is the town's by its place, and the town has a
+        KLEVU GATVE, 3.5 km away: the piece belongs to the near one."""
+        more = (street("KLEVU GATVE", VILLAGE_A), street("KLEVU GATVE", TOWN))
+        links = self.LINKS + [road(0, 1000, 400, 1000) + ([6],), road(4400, 1000, 4800, 1000) + ([7],)]
+        roads = {1: road(650, 1000, 900, 1000) + ("Klevų g.", [])}
+        self.assertEqual(self.places_of(roads, [], more, links), ({1: [VILLAGE_A]}, {"near": 1}))
+        roads = {1: road(710, 1000, 900, 1000) + ("Klevų g.", [])}      # 310 m: the town's
+        self.assertEqual(self.places_of(roads, [], more, links), ({1: [TOWN]}, {"place": 1}))
+
+    def test_the_town_that_most_houses_name(self):
+        roads = {1: road(0, 60, 400, 60) + ("Klevų g.", [])}            # beside ALPHA's street
+        spot = at(200, 80)
+        beta = houses("Klevų g.", spot, 1, 3, town="Bėta")
+        for lived, place in ((beta, VILLAGE_B), (beta + houses("Klevų g.", spot, 5, town="Alpha"), VILLAGE_B),
+                             (beta + houses("Klevų g.", spot, 5, 7, 9, town="Alpha"), VILLAGE_A),
+                             (houses("Klevų g.", spot, 1, 3), VILLAGE_A),                               # no town given
+                             (houses("Klevų g.", spot, 1, 3, town="Betaa"), VILLAGE_A),                 # not one of the disc's
+                             (houses("Klevų g.", spot, 1, 3, town="Kauno rajono savivaldybė"), VILLAGE_A),
+                             (houses("Klevų g.", spot, 1, 3, town="Kaunas"), VILLAGE_A)):               # no street of the town itself here
+            self.assertEqual(self.places_of(roads, lived), ({1: [place]}, {"new": 1}), lived)
+        far = [self.LINKS[0], road(6100, 0, 6500, 0) + ([5],)]          # a BETA 5.9 km from the street, one 6.1 km from it
+        self.assertEqual(self.places_of(roads, beta, links=far), ({1: [VILLAGE_B]}, {"new": 1}))
+        far = [self.LINKS[0], road(6300, 0, 6500, 0) + ([5],)]
+        self.assertEqual(self.places_of(roads, beta, links=far), ({1: [VILLAGE_A]}, {"new": 1}))
+
+    def test_a_street_guessed_to_be_there_makes_way(self):
+        """Two streets beside ALPHA's: the houses of one name ALPHA, the more houses of the other a village the disc lacks."""
+        roads = {1: road(0, 60, 400, 60) + ("Klevų g.", []), 2: road(0, -900, 100, -900) + ("Klevų g.", [])}
+        lived = houses("Klevų g.", at(200, 80), 5, 7, 9, town="Gama") + houses("Klevų g.", at(50, -880), 5, town="Alpha")
+        self.assertEqual(self.places_of(roads, lived), ({1: [VILLAGE_B], 2: [VILLAGE_A]}, {"new": 1, "around": 1}))
+
+    def test_a_district_is_in_its_town(self):
+        """The disc has the streets of Vilnius under its districts. That ALPHA is one, and no village, the houses on
+        ALYVU GATVE say."""
+        more, links = (street("KAUNO GATVE", TOWN),), self.LINKS + [road(1500, 0, 1900, 0) + ([6],)]
+        roads = {1: road(0, 60, 400, 60) + ("Klevų g.", []), 2: road(0, 0, 400, 0) + ("Alyvų g.", [4])}
+        lived = houses("Klevų g.", at(200, 80), 5, town="Kaunas")
+        for own, place in (("Kaunas", VILLAGE_A), ("Alpha", TOWN)):
+            names, _ = self.given(roads, lived + houses("Alyvų g.", at(200, -20), 1, 3, town=own) + houses("Alyvų g.", at(200, -20), 5, town="Beta"),
+                                  more, links)
+            self.assertEqual(names, {1: [("KLEVU GATVE", place)], 2: [("ALYVU GATVE", VILLAGE_A)]}, own)
+        # beyond 200 m from the district's streets it is the town, which its houses name as well
+        roads[1] = road(0, 500, 400, 500) + ("Klevų g.", [])
+        lived = houses("Klevų g.", at(200, 520), 5, town="Kaunas") + houses("Alyvų g.", at(200, -20), 1, 3, town="Kaunas")
+        self.assertEqual(self.given(roads, lived, more, links)[0][1], [("KLEVU GATVE", TOWN)])
+
+    def test_a_name_the_disc_cannot_spell(self):
+        roads = {k: r[:2] + ("„–“", []) for k, r in self.ROADS.items()}
+        self.assertEqual(self.given(roads, houses("„–“", self.ONE, 5) + houses("„–“", self.TWO, 5)), ({1: [], 2: []}, {"not writable": 2}))
 
 
 class VillageRoadTests(unittest.TestCase):
@@ -264,6 +398,159 @@ class DiscTests(unittest.TestCase):
             rows = no.aux_table(mmi[20:])
             self.assertEqual(sorted(no.with_pieces(rows, [], recs, number)), sorted(rows), code)
         self.assertGreater(streets, 1000)
+
+
+class BuildTests(unittest.TestCase):
+    """The smallest tile of Lithuania laid out by ``osm_xac.build`` from four streets of the disc and a few
+    made-up ones around the villages Grūtas and Latežeris, and read back."""
+
+    CORNER = 1734692, 6004359           # an end of Grūtas's ILGIO GATVE; Latežeris is 5.7 km south of it
+
+    @classmethod
+    def at(cls, east: float, north: float) -> tuple:
+        return cls.CORNER[0] + round(east / 0.909), cls.CORNER[1] + round(north / 1.002)
+
+    @classmethod
+    def setUpClass(cls):
+        support.require_iso()
+        from ntg1 import name_order as no, osm_xac as ox, xac_relayout as xr
+        from ntg1.geometry import GeometryDecoder
+        from ntg1.housenumbers import HouseNumberDecoder
+        from ntg1.osm_pbf import OsmData
+        disc, tile = support.disc(), "ED722_LT07"
+        osm, node_at, ids = OsmData(), {}, iter(range(1, 100000))
+
+        def node(p, **tags):
+            k = next(ids)
+            osm.nodes[k] = p[0] / 72000, p[1] * 0.000009
+            if tags:
+                osm.node_tags[k] = {"addr:" + tag: text for tag, text in tags.items()}
+            return k
+
+        def way(name, *points):
+            refs = [node_at[p] if p in node_at else node_at.setdefault(p, node(p)) for p in points]
+            osm.ways[next(ids)] = {"highway": "residential", **({"name": name} if name else {})}, refs
+
+        def names_of(view):
+            """The member's records, those that are streets, its geometry, vector blocks and sections."""
+            m = next(m for m in view.members if m.name == tile + "_1.xac")
+            secs = view.inspect(m).sections
+            read = lambda n: next(view.read(m.offset + s.offset, s.size) for s in secs if s.name == n)
+            ze, mmi = read("ZE-NAMEN"), read("ZE-NAMEN-MMI")
+            recs, classes = no.read_parents(mmi[20:], no.read_names(ze[20:])), no.catalog(ze[20:])
+            said = {i: (r.text, recs[r.parent & NO_PARENT].text) for i, r in enumerate(recs) if classes[r.row] & 255 == sr.STREET}
+            g = GeometryDecoder.decode(view, m)
+            xy = lambda i: (g.points[i].x, g.points[i].y)
+            links = {e.recordOffset: ((xy(e.from_), xy(e.to)), [said[i] for i in e.nameIDs if i in said]) for e in g.edges}
+            return recs, said, links, [s.offset for s in secs if s.name == "VEKTORBLOCK"], mmi, read("HAUSNUMMERN")
+        _, _, links, _, _, _ = names_of(disc)
+        cls.old = collections.defaultdict(list)         # (text, place) -> its links on the disc
+        for line, streets in links.values():
+            for name in streets:
+                cls.old[name].append(line)
+        # the disc's own roads: both KRANTO GATVE, Grūtas's ILGIO GATVE; of VIECIUNAI's, which is "Ežero gatvė" now,
+        # not the west end, where the disc has its numbers 1 to 4
+        for name, today in ((("KRANTO GATVE", "VIECIUNAI"), "Kranto g."), (("KRANTO GATVE", "LATEZERIS"), "Kranto g."),
+                            (("ILGIO GATVE", "GRUTAS"), "Ilgio g."), (("ILGIO GATVE", "VIECIUNAI"), "Ežero g.")):
+            for a, b in cls.old[name]:
+                if today != "Ežero g." or min(a[0], b[0]) > cls.at(-800, 0)[0]:
+                    way(today, a, b)
+        way("Ilgio g.", (1734710, 6004354), cls.at(150, 60), (1735084, 6004557))       # joins the two ILGIO GATVE
+
+        def new(name, east, north, *lived, **tags):     # a road of 300 m and the houses on it
+            way(name, cls.at(east, north), cls.at(east + 300, north))
+            for number in lived:
+                node(cls.at(east + 150, north + 20), housenumber=number, **({"street": name} if name else {}), **tags)
+        new("Klevų g.", -900, 0, "5", city="Grūtas")            # the villages' own streets are farther than 200 m
+        new("Klevų g.", 0, -5060, "5a", city="Latežeris")
+        new("Beržų g.", -900, -1500, "5", city="Naujasodė")     # villages that the disc does not have
+        new("Beržų g.", 0, -4180, "5", "7", city="Kitasodė")
+        new("Vertamedžio g.", 2500, -2500, "5", city="Naujasodė")       # 4.5 km from the disc's, which has a 5
+        new(None, 1300, -3200, "3", place="Mizarai", city="Mizarai")
+        for east, north, number in ((4600, -5500, "4"), (4600, -5500, "22"), (-100, -5640, "22")):      # KRANTO GATVE's two ends
+            node(cls.at(east, north), housenumber=number, street="Kranto g.", city="Viečiūnai")
+        cls.report = {}
+        with style_for("LT07"):
+            made, _ = ox.build(disc, tile, osm, ox.tile_sides(disc, tile), report=cls.report, own_only=True)
+        recs, said, links, blocks, mmi, hn = names_of(xr.overlay(disc, made))
+        cls.names = sorted(said.values())
+        cls.bits = {said[i]: recs[i].parent & (no.HAS_NUMBERS | no.CROSSES) for i in said}
+        cls.on, cls.lived = collections.defaultdict(list), collections.defaultdict(lambda: collections.defaultdict(list))
+        for line, streets in links.values():
+            for name in streets:
+                cls.on[name].append(line)
+        for i, groups in HouseNumberDecoder.decode(hn, Section("HAUSNUMMERN", 0, len(hn), 5, 0))["streets"].items():
+            for g in groups:
+                for ref in g.chain:             # a number is on a link of its street
+                    line, streets = links[blocks[ref[0]] + 2 * ref[1]]
+                    assert said[i] in streets, (said[i], line)
+                    for number in ohn.covered([g]):
+                        cls.lived[said[i]][number].append(line)
+        member = support.member(tile + "_1.xac")
+        number = int.from_bytes(disc.read(member.offset + 76, 2), "big")
+        cls.tied = {(said[i], said[v & 0xFFFF]) for i, _, values in no.aux_table(mmi[20:]) for v in values if v >> 16 & 0x7FFF == number}
+
+    def houses_at(self, name: tuple, number: int, east: float, north: float) -> int:
+        """How many roads with the number the record has within 300 m of a point."""
+        return sum(sr.metres_off(line, self.at(east, north)) <= 300 for line in self.lived[name][number])
+
+    def test_two_streets_of_one_name_in_two_villages(self):
+        """The place that their houses name; each its own number 5."""
+        self.assertEqual([n for n in self.names if n[0] == "KLEVU GATVE"], [("KLEVU GATVE", "GRUTAS"), ("KLEVU GATVE", "LATEZERIS")])
+        for place, east, north in (("GRUTAS", -900, 0), ("LATEZERIS", 0, -5060)):
+            name, line = ("KLEVU GATVE", place), (self.at(east, north), self.at(east + 300, north))
+            self.assertEqual([set(l) for l in self.on[name]], [set(line)])
+            self.assertEqual({n: [set(l) for l in ls] for n, ls in self.lived[name].items()}, {5: [set(line)]})
+
+    def test_two_streets_whose_villages_the_disc_lacks(self):
+        """Both are the town's by the streets around; both have a house 5."""
+        self.assertEqual([n for n in self.names if n[0] == "BERZU GATVE"], [("BERZU GATVE", "GRUTAS"), ("BERZU GATVE", "VIECIUNAI")])
+        self.assertEqual([sorted(self.lived["BERZU GATVE", p]) for p in ("GRUTAS", "VIECIUNAI")], [[5], [5, 7]])
+        self.assertEqual(self.houses_at(("BERZU GATVE", "GRUTAS"), 5, -750, -1500), 1)
+        self.assertEqual(self.houses_at(("BERZU GATVE", "VIECIUNAI"), 5, 150, -4180), 1)
+
+    def test_a_number_that_the_disc_has(self):
+        """The disc's VERTAMEDZIO GATVE has a number 5; the new street of the name has its own record."""
+        mine = [n for n in self.names if n[0] == "VERTAMEDZIO GATVE" and n[1] != "VIECIUNAI"]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual((list(self.lived[mine[0]]), self.houses_at(mine[0], 5, 2650, -2500)), ([5], 1))
+        self.assertEqual(self.houses_at(("VERTAMEDZIO GATVE", "VIECIUNAI"), 5, 2650, -2500), 0)
+
+    def test_a_renamed_street_has_both_names(self):
+        new, old = ("EZERO GATVE", "VIECIUNAI"), ("ILGIO GATVE", "VIECIUNAI")
+        kept = {frozenset(l) for l in self.old[old] if min(l[0][0], l[1][0]) > self.at(-800, 0)[0]}
+        self.assertEqual(len(kept), 3)
+        self.assertEqual({frozenset(l) for l in self.on[new]}, kept)
+        self.assertLessEqual(kept, {frozenset(l) for l in self.on[old]})
+
+    def test_houses_without_a_street(self):
+        name = "MIZARAI", "VIECIUNAI"
+        self.assertEqual([set(l) for l in self.on[name]], [{self.at(1300, -3200), self.at(1600, -3200)}])
+        self.assertEqual((list(self.lived[name]), self.report["village_roads"]), ([3], 1))
+
+    def test_a_record_of_two_streets_has_the_numbers_of_both(self):
+        """KRANTO GATVE of VIECIUNAI, two parts on the disc, 500 m apart: the disc has a 4 on the west one, OSM one
+        on the east one too, and a 22 on each."""
+        name = "KRANTO GATVE", "VIECIUNAI"
+        for number in (4, 22):
+            self.assertEqual((self.houses_at(name, number, 4600, -5500), self.houses_at(name, number, -100, -5500) > 0), (1, True), number)
+
+    def test_numbers_of_the_disc_whose_road_is_gone(self):
+        """They go to a road nearby, not to the rest of the street, 1.4 km away."""
+        name = "ILGIO GATVE", "VIECIUNAI"
+        for number in (1, 2, 3, 4):
+            self.assertEqual((self.houses_at(name, number, -1040, -620), self.houses_at(name, number, 70, 350)), (1, 0), number)
+
+    def test_what_the_records_say(self):
+        """Bit 22: numbers in the tile, for every street; bit 23: a street that meets another, or is another as well."""
+        from ntg1.name_order import CROSSES, HAS_NUMBERS
+        self.assertEqual({n for n, b in self.bits.items() if b & HAS_NUMBERS}, {n for n, numbers in self.lived.items() if numbers})
+        self.assertEqual({n: self.bits[n] & CROSSES for n in [("EZERO GATVE", "VIECIUNAI"), ("KLEVU GATVE", "LATEZERIS"), ("MIZARAI", "VIECIUNAI")]},
+                         {("EZERO GATVE", "VIECIUNAI"): CROSSES, ("KLEVU GATVE", "LATEZERIS"): 0, ("MIZARAI", "VIECIUNAI"): 0})
+
+    def test_the_two_records_of_a_street_through_two_places_name_each_other(self):
+        a, b = ("ILGIO GATVE", "GRUTAS"), ("ILGIO GATVE", "VIECIUNAI")
+        self.assertLessEqual({(a, b), (b, a)}, self.tied)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,16 @@ class AddressTests(unittest.TestCase):
         self.assertEqual([(s, n) for _, s, n in ohn.address_points(osm, places=False)], [("Hlavní", 5)])
         self.assertEqual([(s, n) for _, s, n in ohn.place_points(osm)], [("Lhota", 17)])
 
+    def test_the_town_of_an_address(self):
+        from types import SimpleNamespace as NS
+        tags = [{"addr:street": "Liepų g.", "addr:city": "Kaunas", "addr:housenumber": "5;7"}, {"addr:street": "Liepų g.", "addr:housenumber": "9"},
+                {"addr:place": "Mizarai", "addr:city": "Mizarai", "addr:housenumber": "3"}, {"addr:city": "Kaunas", "addr:housenumber": "1"},
+                {"addr:street": "Næstvedvej", "addr:place": "Fensmark", "addr:city": "Næstved", "addr:housenumber": "2"}]
+        osm = NS(nodes={k: (24.0, 54.0 + k / 1000) for k in range(5)}, node_tags=dict(enumerate(tags)), ways={})
+        self.assertEqual([house[1:] for house in ohn.address_points(osm, towns=True)], [
+            ("Liepų g.", 5, "Kaunas"), ("Liepų g.", 7, "Kaunas"), ("Liepų g.", 9, None), ("Mizarai", 3, "Mizarai"), ("Næstvedvej", 2, "Næstved")])
+        self.assertEqual(ohn.address_points(osm), [house[:3] for house in ohn.address_points(osm, towns=True)])
+
 
 class RuleTests(unittest.TestCase):
     def test_runs(self):
@@ -99,6 +109,11 @@ class RuleTests(unittest.TestCase):
                         self.assertFalse(near((x + round((east * along + 10 * ohn.MAX_M * aside[0]) / mx),
                                                y + round((north * along + 10 * ohn.MAX_M * aside[1]) / my))), (lat, east, along))
         self.assertFalse(ohn.near_to([])((0, 0)))
+
+    def test_numbers_by_street(self):
+        # number 5; an alias of the street before it; 1-9 odd on one side, 2-8 even on the other; nothing
+        sec = _section([bytes([0x01, 5, 0x40, 0x10, 0x00]), b"\0\0", bytes([0xD3, 1, 9, 0x97, 0x40, 0, 0]), b""])
+        self.assertEqual({k: n for k, n in ohn.numbers_by_street(sec).items() if n}, {0: {5}, 1: {5}, 2: set(range(1, 10))})
 
     def test_append_groups_decodes(self):
         rec0 = bytes([0x01, 5, 0x40, 0x10, 0x00])       # number 5 left, block 0 word 16

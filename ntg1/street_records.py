@@ -22,13 +22,24 @@ a name:
    the disc nearest to it. A village counts only within ``VILLAGE_M`` of one of its
    streets, beyond that the town above it: in Lithuania the nearest street's village is a
    street's own in 6,397 of 7,502 cases up to 200 m, in 52 of 301 beyond (else mostly the town).
-3. **Record.** The one of the street's name and place; else the one of its name whose own links
-   come nearest, within ``JOIN_M``; else a new one, of that name and place.
+   In Lithuania the town that the street's houses name (``addr:city``) goes before that
+   guess, if the disc has it as a place around: destination entry puts the street there
+   (``lit_places``), and on V19 the place of a street's record is the one destination entry
+   has the street in, for 97.6 % of its 27,148 streets. Elsewhere destination entry goes by
+   the streets around too, and ``addr:city`` may be something else than the disc's places
+   (Denmark's is the postal district: right for 64 % of the disc's own streets in ``DM06``,
+   the nearest street's place for 96 %).
+3. **Record.** One of the street's name with a link within ``JOIN_M`` is the street's own: that
+   of its place, else the nearest. Else the one of its name and place, or a new one. But not
+   if that has a street already with a house number in common: the unit takes the first
+   group of a record that has the number (docs/archive/REA-HOUSE-POSITION.md), a house in the
+   other village. Then the street gets a new record of the nearest place without a street of
+   the name.
 
-Test on V19 itself: a piece of a street taken out of the tile and assigned again gets its own
-record, or a new one of the right place, in 83 % of 28,072 cases in Lithuania (87 % in
-Latvia, 83 % in Czechia); in 13 % the record of the same street next to it, across the edge
-of a place; in 0.7 % a street more than 300 m away.
+Test on V19 itself (without houses): a piece of a street taken out of the tile and assigned
+again gets its own record, or a new one of the right place, in 83 % of 28,072 cases in
+Lithuania (87 % in Latvia, 83 % in Czechia); in 13 % the record of the same street next to
+it, across the edge of a place; in 0.7 % a street more than 300 m away.
 
 Records of one text whose roads meet are pieces of one street and name each other in the
 auxiliary table of ``ZE-NAMEN-MMI`` (``Records.meeting``, ``name_order.with_pieces``).
@@ -40,13 +51,19 @@ from __future__ import annotations
 
 import collections
 import math
+from dataclasses import dataclass
+from typing import Optional
 
+from .lit_places import disc_name
 from .lit_update import JOIN_M
 from .name_order import NO_PARENT, NameRecord
-from .osm_house_numbers import near_to
+from .osm_house_numbers import near_to, nearest_links
 
-STREET, VILLAGE = 11, 9                 # low byte of a name's class
+STREET, VILLAGE, TOWN = 11, 9, 8        # low byte of a name's class
 VILLAGE_M = 200.0
+AROUND_M = 6000.0                       # a street lies in a place that its houses name when one of the place's streets is this
+                                        # near: so 99.9 % of V19's 19,109 Lithuanian streets with others in their place
+MOST_NAMES = 1 << 15                    # of a tile (``xac_refs.rebuild_names``); the disc has 13,411 at most
 
 
 def _metres(y: float) -> tuple:
@@ -146,16 +163,30 @@ def _pairs(at: dict) -> set:
     return {(i, j) for ids in at.values() if len(ids) > 1 for i in ids for j in ids if i < j}
 
 
+@dataclass(slots=True)
+class _Street:
+    """Roads of one name that are one street and are to get a record."""
+    text: str                   # the name as the disc spells it
+    roads: list                 # its roads
+    lines: list                 # [(a, b)], the ends of each
+    place: int                  # the place it is in,
+    like: Optional[int]         # and a street of the disc there
+    told: bool                  # its houses name the place, else the streets around
+    houses: int
+    numbers: set                # of its houses
+
+
 class Records:
     """The street records of an old tile, and those that its new roads add.
 
     ``records``: ``name_order.NameRecord`` of every name with its parent; ``classes``: the class
     code of each catalog row; ``links``: [(a, b, name IDs)] of the old tile, the ends in
     native units; ``key``, ``text``: a name's key and its spelling on the disc
-    (``model_osm.normalize_name``, ``street_names.disc_text``)."""
+    (``model_osm.normalize_name``, ``street_names.disc_text``); ``numbers``: {record: its house
+    numbers on the disc}."""
 
-    def __init__(self, records: list, classes: list, links: list, key, text):
-        self.records, self.key, self.text = records, key, text
+    def __init__(self, records: list, classes: list, links: list, key, text, numbers: Optional[dict] = None):
+        self.records, self.key, self.text, self.numbers = records, key, text, numbers or {}
         self.kind = [classes[r.row] & 255 for r in records]
         self.of_key, self.of_text = collections.defaultdict(list), collections.defaultdict(list)
         for i, r in enumerate(records):
@@ -175,9 +206,15 @@ class Records:
         self.boxes = {i: (min(p[0] for l in ls for p in l), min(p[1] for l in ls for p in l),
                           max(p[0] for l in ls for p in l), max(p[1] for l in ls for p in l)) for i, ls in self.links.items()}
         self.nearest = _Near([(a, b) for a, b, _ in self.near])
+        self.streets_of = collections.defaultdict(list)     # place -> its streets with a link
+        for i in self.boxes:
+            if self.place_of(i) != NO_PARENT:
+                self.streets_of[self.place_of(i)].append(i)
         self.met = _pairs(at)                   # the records whose roads meet on the disc
-        self.counts = collections.Counter()     # streets by what they got: "place", "near", "new", "not writable"
-        self._ids = {}
+        # streets by the record they got: "place" (the disc's of the name and place), "near", "new", "around" (a new
+        # one of a place around), "shared" (another street's, with a number in common), "not writable" (none)
+        self.counts = collections.Counter()
+        self._ids, self._words = {}, {}
 
     def _add(self, i: int, key: str, text: str) -> None:
         if key:
@@ -186,6 +223,15 @@ class Records:
 
     def is_street(self, i: int) -> bool:
         return self.kind[i] == STREET
+
+    def place_of(self, i: int) -> int:
+        return self.records[i].parent & NO_PARENT
+
+    def word(self, name: str) -> str:
+        """What the streets of a name have in common: its key, or its text where that is empty."""
+        if name not in self._words:
+            self._words[name] = self.key(name) or self.text(name)
+        return self._words[name]
 
     def meeting(self, names: dict, ends: dict, texts: list) -> tuple:
         """The street records whose roads meet, by what ``names`` ({road: [name IDs]}) and
@@ -219,7 +265,7 @@ class Records:
         for a, b in roads if self.near else ():
             k, off = self.nearest((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
             i, (mx, my) = self.near[k][2], _metres((a[1] + b[1]) / 2)
-            vote = votes.setdefault(self.records[i].parent & NO_PARENT, [0.0, off, i])
+            vote = votes.setdefault(self.place_of(i), [0.0, off, i])
             vote[0] += max(1.0, math.hypot((a[0] - b[0]) * mx, (a[1] - b[1]) * my))
             if off < vote[1]:
                 vote[1:] = off, i
@@ -227,10 +273,43 @@ class Records:
             return NO_PARENT, None
         place = max(votes, key=lambda p: (votes[p][0], -votes[p][1], -p))
         _, off, i = votes[place]
-        while off > VILLAGE_M and place != NO_PARENT and self.kind[place] == VILLAGE \
-                and self.records[place].parent & NO_PARENT != NO_PARENT:
-            place = self.records[place].parent & NO_PARENT
+        while off > VILLAGE_M and place != NO_PARENT and self.kind[place] == VILLAGE and self.place_of(place) != NO_PARENT:
+            place = self.place_of(place)
         return place, i
+
+    def nearest_place(self, roads: list, places, reach: float = math.inf) -> Optional[tuple]:
+        """(place, its street on the disc) of the one of ``places`` whose streets come nearest
+        to the middle of ``roads``; None when none is within ``reach`` metres."""
+        a, b = roads[len(roads) // 2]
+        x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        (mx, my), best = _metres(y), (reach, None)
+        for place in places:
+            for i in self.streets_of.get(place, ()):
+                x0, y0, x1, y1 = self.boxes[i]
+                if math.hypot(max(x0 - x, x - x1, 0) * mx, max(y0 - y, y - y1, 0) * my) < best[0]:
+                    off = min(_off(a, b, x, y, mx, my) for a, b in self.links[i])
+                    if off < best[0]:
+                        best = off, (place, i)
+        return best[1]
+
+    def towns(self, held: dict) -> dict:
+        """{name: [places]}: what the disc has for the town or village a house names: the
+        places called so and the districts of the town. A district is to the disc a village
+        of the town like any other, but most houses on its streets name the town (``held``:
+        {record of the disc: its houses [(number, town)]}): so 31 districts of Vilnius and
+        Kaunas, and 4 villages of the 599 others in nine Lithuanian tiles."""
+        named, out = collections.defaultdict(collections.Counter), collections.defaultdict(list)
+        for i, lived in held.items():
+            named[self.place_of(i)].update(town for _, town in lived if town)
+        for place, kind in enumerate(self.kind):
+            if kind in (TOWN, VILLAGE):
+                out[disc_name(self.records[place].text)].append(place)
+                above = self.place_of(place)
+                if kind == VILLAGE and above != NO_PARENT and named[place]:
+                    town = disc_name(self.records[above].text)
+                    if 2 * named[place][town] > sum(named[place].values()):
+                        out[town].append(place)
+        return out
 
     def _nearest(self, candidates: list, roads: list):
         """The record among ``candidates`` whose links on the disc come nearest to ``roads``,
@@ -250,10 +329,54 @@ class Records:
                         best = (off, i)
         return best and best[1]
 
-    def assign(self, roads: dict, renamed: bool = False) -> tuple:
+    def homes(self, houses: list, roads: dict, wanted: dict) -> dict:
+        """{(word of a name, road): [(number, town or None)]}: the ``houses`` ``assign`` has,
+        each at the nearest road of its street's name, where its number goes
+        (``osm_house_numbers.place``): a road with such a record of the disc, or one of
+        ``wanted`` ({text: [roads that get a record of it]})."""
+        named = collections.defaultdict(dict)   # word -> its roads
+        for road, (_, _, _, had) in roads.items():
+            for i in had:
+                if self.is_street(i):
+                    named[self.word(self.records[i].text)][road] = None
+        for road in (road for some in wanted.values() for road in some):
+            named[self.word(roads[road][2])][road] = None
+        out, spelled = collections.defaultdict(list), {None: None}
+        ends, lines = {p: p for r in roads.values() for p in r[:2]}, {road: r[:2] for road, r in roads.items()}
+        for (_, _, number, *town), best in zip(houses, nearest_links(houses, ends, lines, named, lambda name: [self.word(name)])):
+            if best is not None:
+                town = town[0] if town else None
+                if town not in spelled:
+                    spelled[town] = disc_name(town)
+                out[best[3], best[1]].append((number, spelled[town]))
+        return out
+
+    def streets(self, wanted: dict, roads: dict, homes: dict, towns: dict) -> list:
+        """The ``_Street``s of the roads that get a record (``wanted``: {text: [road]}), each
+        with its place: the disc's for the town that most of its houses name (``homes``,
+        ``towns``), without one the place of the streets around (``place``). In the order in
+        which they choose: one that is only guessed to be in its place makes way for those
+        whose houses name it, one with few houses for one with many."""
+        out = []
+        for text in sorted(wanted):
+            word = self.word(roads[wanted[text][0]][2])
+            for street in pieces({road: roads[road][:2] for road in wanted[text]}):
+                lines = [roads[road][:2] for road in street]
+                lived = [house for road in street for house in homes.get((word, road), ())]
+                place, told = self.place(lines), None
+                votes = collections.Counter(town for _, town in lived if town)
+                if votes:
+                    places = towns.get(min(votes, key=lambda t: (-votes[t], t)), ())
+                    told = place if place[0] in places else self.nearest_place(lines, places, AROUND_M)
+                out.append(_Street(text, street, lines, *(told or place), told is not None, len(lived), {n for n, _ in lived}))
+        return sorted(out, key=lambda st: (not st.told, -st.houses))
+
+    def assign(self, roads: dict, renamed: bool = False, houses: list = ()) -> tuple:
         """({road: [name IDs]}, [the new records]). ``roads``: {road: (a, b, the name OSM has
         for it or None, the name IDs of the disc's link under it)}. The new records follow
-        the old ones in the numbering, by text and place. ``renamed``: a road whose streets
+        the old ones in the numbering, by text and place. ``houses``: [((x, y), street,
+        number)] (``osm_house_numbers.address_points``), with the town as a fourth where
+        that is to say the place of the street. ``renamed``: a road whose streets
         on the disc all have another name gets the street of its name as well: it was
         renamed (``LVOVO GATVE``, now "Lvivo gatvė"), is spelled in another way (``S. BATORO
         GATVE``, "Stepono Batoro gatvė"), or lies on the disc's link of the street next to
@@ -268,25 +391,42 @@ class Records:
                 if name not in spelled:
                     spelled[name] = self.text(name)
                 wanted[spelled[name]].append(road)
+        homes, held = self.homes(houses, roads, wanted), collections.defaultdict(list)
+        for (word, road), lived in homes.items():       # record of the disc -> the houses on its roads
+            for i in roads[road][3]:
+                if self.is_street(i) and self.word(self.records[i].text) == word:
+                    held[i] += lived
+        taken = collections.defaultdict(set)    # record of the disc, or (text, place) of a new one -> its house numbers
+        for i in set(self.numbers) | set(held):
+            taken[i] = self.numbers.get(i, set()) | {n for n, _ in held.get(i, ())}
+        streets = self.streets(wanted, roads, homes, self.towns(held))
+        room = len(self.records) + len(streets) <= MOST_NAMES       # for a record for each of them
         new = {}                                # (text, place) -> [the record its class is copied from, roads]
-        for text in sorted(wanted):
-            key = self.key(roads[wanted[text][0]][2])
-            known = self.of_text.get(text) or (self.of_key.get(key) if key else None) or []
-            for street in pieces({road: roads[road][:2] for road in wanted[text]}):
-                at = [roads[road][:2] for road in street]
-                place, like = self.place(at)
-                how, i = "place", next((i for i in known if self.records[i].parent & NO_PARENT == place), None)
-                if i is None:
-                    how, i = "near", self._nearest(known, at)
-                if i is not None:
-                    for road in street:
-                        names[road].append(i)
-                elif writable(text):            # not a name with nothing the disc can spell ("µ")
-                    how = "new"
-                    new.setdefault((text, place), [like, []])[1].extend(street)
-                else:
-                    how = "not writable"
-                self.counts[how] += 1
+        for st in streets:
+            key, place, like = self.key(roads[st.roads[0]][2]), st.place, st.like
+            known = self.of_text.get(st.text) or (self.of_key.get(key) if key else None) or []
+            here = {self.place_of(i): i for i in reversed(known)}       # place -> its record of the name on the disc
+            how, i = "place", self._nearest([i for i in known if self.place_of(i) == place], st.lines)
+            if i is None:
+                how, i = "near", self._nearest(known, st.lines)
+            if i is None:                       # no street of the name within JOIN_M
+                i = here.get(place)
+                how = "new" if i is None else "place"
+                if st.numbers & taken[(st.text, place) if i is None else i]:
+                    free = [p for p in self.streets_of if p not in here and (st.text, p) not in new] if room else ()
+                    how, other = "shared", self.nearest_place(st.lines, free)
+                    if other is not None:
+                        how, i, (place, like) = "around", None, other
+            if i is None and not writable(st.text):     # a name with nothing the disc can spell ("µ")
+                self.counts["not writable"] += 1
+                continue
+            self.counts[how] += 1
+            taken[(st.text, place) if i is None else i] |= st.numbers
+            if i is None:
+                new.setdefault((st.text, place), [like, []])[1].extend(st.roads)
+            else:
+                for road in st.roads:
+                    names[road].append(i)
         added = []
         for text, place in sorted(new):
             like, street = new[(text, place)]

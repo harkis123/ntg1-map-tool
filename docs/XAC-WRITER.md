@@ -641,10 +641,35 @@ road on a link of the disc still keeps the link's names; for the others:
    the street's roads; beyond 200 m from a village's streets it is the town
    above the village. (The nearest street's village is a street's own in
    6,397 of 7,502 cases up to 200 m, in 52 of 301 beyond.)
-3. It gets the record of its name and place; else the record of its name
-   with a link within 300 m; else a new record of that name and place. The
-   records are numbered with 15 bits in the links per name: 32,768 a tile
-   (the most on the disc: 13,411).
+   In Lithuania the town that most of the street's houses name
+   (`addr:city`) goes before that, if the tile has a place of that name with
+   a street within 6 km (99.9 % of V19's streets have another one of their
+   place that near). Destination entry puts the street into that settlement
+   (`lit_places`), and on V19 the place of a street's record is the
+   locality, or without one the commune, that destination entry has the
+   street in: 26,493 of 27,148. It is not what V19 would have said: of its
+   own streets in five tiles the nearest street's place is right for 94 %,
+   the town of the houses for 90 %, as V19 has the streets of many a village
+   under the town above it. A city's districts are villages (class 9) to the
+   disc and have its streets, where the addresses name the city; so a
+   place on whose streets most houses name the town above it counts as that
+   town. In the other countries destination entry goes by the streets around
+   too, and `addr:city` may be something else than the disc's places:
+   Denmark's is the postal district (right for 64 % of the disc's own
+   streets in `DM06`, the nearest street's place for 96 %).
+3. A record of its name with a link within 300 m is the street's own: that
+   of its place, else the nearest. Else it gets the one of its name and
+   place, or a new one. But not if that has a street already with a **house
+   number in common**: the unit takes the first group of a record that has
+   the number ([archive/REA-HOUSE-POSITION.md](archive/REA-HOUSE-POSITION.md)),
+   so it would show house 5 of one village for that of the other. Then the
+   street gets a new record of the nearest place without a street of the
+   name. The streets whose houses name the place choose before those guessed
+   to be there, and of these the one with more houses. (V19 itself has 1 %
+   of its 261,382 numbers at two spots of a record more than 300 m apart:
+   some of its records hold the streets of several villages, which stay.)
+   The records are numbered with 15 bits in the links per name: 32,768 a
+   tile (the most on the disc: 13,411).
 4. In Lithuania, where names compare word for word, a road on a link of the
    disc gets the street OSM has there as well when the link's streets all
    have another name (in `LT03`, `LT08` and `LT09` 2,982 of 28,042 links:

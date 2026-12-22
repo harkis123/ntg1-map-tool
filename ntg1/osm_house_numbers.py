@@ -64,15 +64,17 @@ def house_numbers(tags: dict) -> list:
     return out
 
 
-def address_points(osm, places: bool = True) -> list:
+def address_points(osm, places: bool = True, towns: bool = False) -> list:
     """[((x, y) native, street, number)] from OSM nodes and ways with an address. With
     ``places``, an address without a street but with ``addr:place`` comes with the place
-    name as its street; ``place_points`` gives those alone."""
+    name as its street; ``place_points`` gives those alone. With ``towns``, each has the town
+    or village it names as well: ``addr:city`` (None without), or that place."""
     out = []
     for point, tags in _addresses(osm):
-        street = tags.get("addr:street") or (places and tags.get("addr:place"))
-        if street:
-            out += [(point, street, n) for n in house_numbers(tags)]
+        street, place = tags.get("addr:street"), places and tags.get("addr:place")
+        if street or place:
+            more = (tags.get("addr:city") if street else place,) if towns else ()
+            out += [(point, street or place, n) + more for n in house_numbers(tags)]
     return out
 
 
@@ -195,6 +197,18 @@ def covered(groups: list) -> set:
     for g in groups:
         out.update(g.left.numbers() or ())
         out.update(g.right.numbers() or ())
+    return out
+
+
+def numbers_by_street(section: bytes) -> dict:
+    """{name ID: its house numbers} of a HAUSNUMMERN section (with frame); a street that
+    shares another's record (``name_order.house_aliases``) has the numbers of that."""
+    from .core import Section
+    from .housenumbers import HouseNumberDecoder
+    from .name_order import house_aliases
+    streets = HouseNumberDecoder.decode(section, Section("HAUSNUMMERN", 0, len(section), 5, 0))["streets"]
+    out = {nid: covered(groups) for nid, groups in streets.items()}
+    out.update({nid: out.get(of, set()) for nid, of in house_aliases(section).items()})
     return out
 
 
