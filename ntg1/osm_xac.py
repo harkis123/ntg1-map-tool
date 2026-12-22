@@ -1213,21 +1213,31 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             village = street_records.village_roads(ohn.place_points(osm), minor, {lid for lid, name in called.items() if name})
             called.update(village)
             report["village_roads"] = len(village)
-        asked = {lid: roads[lid] + (called[lid], i["names"]) for lid, i in nt.link_info.items()}
+        asked, leaves = {lid: roads[lid] + (called[lid], i["names"]) for lid, i in nt.link_info.items()}, {}
+        if exact:                       # a part of a record whose house numbers another part has too: a street of its own
+            leaves = streets.crowded(asked, houses)
+            for lid, gone in leaves.items():
+                asked[lid] = roads[lid] + (called[lid], [i for i in nt.link_info[lid]["names"] if i not in gone])
+            for lid, gone in list(leaves.items()):
+                for text in {old_recs[i].text for i in gone} if called[lid] is None else {
+                        old_recs[i].text for i in gone if streets.word(old_recs[i].text) != streets.word(called[lid])}:
+                    asked[lid, text] = roads[lid] + (text, [])
+                    leaves[lid, text] = gone
+            report["records_left"] = len({i for gone in leaves.values() for i in gone})
         if exact:                       # houses without a road of their street: the road beside them has its name as well
             named = collections.defaultdict(dict)
-            for lid, (_, _, name, had) in asked.items():
+            for key, (_, _, name, had) in asked.items():
                 for word in ([streets.word(name)] if name else []) + [streets.word(old_recs[i].text) for i in had if streets.is_street(i)]:
-                    named[word][lid] = None
+                    named[word][key if key in roads else key[0]] = None
             beside = street_records.roads_by_houses(houses, roads, named, streets.word, minor)
             asked.update({(lid, street): roads[lid] + (street, []) for lid, some in beside.items() for street in some})
             report["roads_by_houses"] = sum(map(len, beside.values()))
-        link_names, additions = streets.assign(asked, exact, houses)
+        link_names, additions = streets.assign(asked, exact, houses, leaves)
         for key in [k for k in link_names if k not in roads]:       # (road, street): one more name of the road
             link_names[key[0]] += [n for n in link_names.pop(key) if n not in link_names[key[0]]]
         report["streets_given"] = dict(streets.counts)
     else:
-        mmi, old_recs, link_names, additions = None, [], {lid: [] for lid in nt.link_info}, []
+        mmi, old_recs, link_names, additions, leaves = None, [], {lid: [] for lid in nt.link_info}, [], {}
     first_new = len(old_recs)
 
     # house numbers: old link -> the new links on it that carry the street, else the
@@ -1237,12 +1247,18 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         for nid in names:
             street_links[nid].append(lid)
 
+    moved = {}                          # (record, its group) -> a road that left the record and has the group's links
+
     def chain_fn(name, gi, chain):
         out, along = [], 0
         for b, w in chain:
             ro = old_vo[b] + 2 * w if b is not None and b < len(old_vo) else None
             if region is not None and ro in old_xy and not region(old_xy[ro]):
                 continue                # the other half's link
+            gone = next((lid for lid in new_from_old.get(ro, ()) if name in leaves.get(lid, ())), None)
+            if gone is not None:
+                moved.setdefault((name, gi), gone)
+                continue
             new = [lid for lid in new_from_old.get(ro, ()) if name in link_names[lid]]
             if not new and ro in old_xy:
                 lid = nearest_link(*old_xy[ro], street_links.get(name))
@@ -1299,6 +1315,18 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             slot = merged.setdefault((alias.get(nid, nid), lid), {"L": set(), "R": set()})
             slot["L"] |= sides_["L"]
             slot["R"] |= sides_["R"]
+        if moved:                       # the disc's numbers that OSM lacks, in the record the street has now
+            was = HouseNumberDecoder.decode(hn, Section("HAUSNUMMERN", 0, len(hn), 5, 0))["streets"]
+            text_of = lambda n: (old_recs[n] if n < first_new else additions[n - first_new]).text
+            known = collections.defaultdict(set)
+            for (nid, _), sides_ in merged.items():
+                known[nid] |= sides_["L"] | sides_["R"]
+            for (name, gi), lid in moved.items():
+                nid = next((n for n in link_names[lid] if n != name and text_of(n) == old_recs[name].text), None)
+                if nid is not None:
+                    slot = merged.setdefault((nid, lid), {"L": set(), "R": set()})
+                    for side, numbers in (("L", was[name][gi].left.numbers()), ("R", was[name][gi].right.numbers())):
+                        slot[side] |= set(numbers or ()) - known[nid]
         per_street, given = collections.defaultdict(list), collections.defaultdict(set)
         added = 0
         for (nid, lid), sides_ in merged.items():
@@ -2047,7 +2075,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 13          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run, 13: motorways and carriageways as OSM has them, no pair words from a few links of a kind
-LAYOUT_VERSION = 21         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter
+LAYOUT_VERSION = 22         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter, 22: a part of a record leaves it when another has its house numbers
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

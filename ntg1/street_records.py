@@ -433,7 +433,31 @@ class Records:
                 out.append(_Street(text, street, lines, *(told or place), told is not None, len(lived), {n for n, _ in lived}))
         return sorted(out, key=lambda st: (not st.told, -st.houses))
 
-    def assign(self, roads: dict, renamed: bool = False, houses: list = ()) -> tuple:
+    def crowded(self, roads: dict, houses: list) -> dict:
+        """{road: {records of the disc}}: the roads that leave a record (``roads`` and ``houses`` as
+        ``assign`` has them). V19 has the streets of a name in several villages of a commune in
+        one record here and there, and where two parts of it, more than ``JOIN_M`` apart, have
+        a house number in common, the unit shows the first for both: so for 4,000 of
+        Lithuania's addresses. The part with most houses keeps the record."""
+        of = collections.defaultdict(list)
+        for road, (_, _, _, had) in roads.items():
+            for i in had:
+                if self.is_street(i):
+                    of[i].append(road)
+        out, homes = collections.defaultdict(set), self.homes(houses, roads, {})
+        for i, some in of.items():
+            word, taken = self.word(self.records[i].text), set()
+            parts = [(part, {n for road in part for n, _ in homes.get((word, road), ())})
+                     for part in pieces({road: roads[road][:2] for road in some})]
+            for part, numbers in sorted(parts, key=lambda p: -len(p[1])) if len(parts) > 1 else ():
+                if numbers & taken:
+                    for road in part:
+                        out[road].add(i)
+                else:
+                    taken |= numbers
+        return dict(out)
+
+    def assign(self, roads: dict, renamed: bool = False, houses: list = (), leaves: Optional[dict] = None) -> tuple:
         """({road: [name IDs]}, [the new records]). ``roads``: {road: (a, b, the name OSM has
         for it or None, the name IDs of the disc's link under it)}. The new records follow
         the old ones in the numbering, by text and place. ``houses``: [((x, y), street,
@@ -443,7 +467,8 @@ class Records:
         renamed (``LVOVO GATVE``, now "Lvivo gatvė"), is spelled in another way (``S. BATORO
         GATVE``, "Stepono Batoro gatvė"), or lies on the disc's link of the street next to
         it. Destination entry has the street by its name in OSM, so the tile must; the disc's
-        name stays, because destination entry keeps that too."""
+        name stays, because destination entry keeps that too. ``leaves``: {road: {records}} that
+        its street does not get (``crowded``)."""
         from .street_names import writable
         names = {road: list(had) for road, (_, _, _, had) in roads.items()}
         spelled, wanted = {}, collections.defaultdict(list)
@@ -467,14 +492,15 @@ class Records:
         for st in streets:
             key, place, like = self.key(roads[st.roads[0]][2]), st.place, st.like
             known = self.of_text.get(st.text) or (self.of_key.get(key) if key else None) or []
+            left = set().union(*(leaves.get(road, ()) for road in st.roads)) if leaves else ()
             here = {self.place_of(i): i for i in reversed(known)}       # place -> its record of the name on the disc
-            how, i = "place", self._nearest([i for i in known if self.place_of(i) == place], st.lines)
+            how, i = "place", self._nearest([i for i in known if self.place_of(i) == place and i not in left], st.lines)
             if i is None:
-                how, i = "near", self._nearest(known, st.lines)
+                how, i = "near", self._nearest([i for i in known if i not in left], st.lines)
             if i is None:                       # no street of the name within JOIN_M
                 i = here.get(place)
                 how = "new" if i is None else "place"
-                if st.numbers & taken[(st.text, place) if i is None else i]:
+                if i in left or st.numbers & taken[(st.text, place) if i is None else i]:
                     free = [p for p in self.streets_of if p not in here and (st.text, p) not in new] if room else ()
                     how, other = "shared", self.nearest_place(st.lines, free)
                     if other is not None:

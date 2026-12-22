@@ -205,6 +205,27 @@ class HouseTests(unittest.TestCase):
         lived = houses("Klevų g.", self.ONE, 5) + houses("Klevų gatvė", self.TWO, 5, 7)     # the one with more houses keeps the place
         self.assertEqual(self.places_of(self.ROADS, lived), ({1: [VILLAGE_A], 2: [TOWN]}, {"new": 1, "around": 1}))
 
+    def test_a_part_leaves_a_crowded_record(self):
+        """KLEVU GATVE of the town (record 6) has roads in ALPHA and in BETA; both have a house 5."""
+        more, links = (street("KLEVU GATVE", TOWN),), self.LINKS + [road(0, 1000, 400, 1000) + ([6],), road(3000, 1000, 3400, 1000) + ([6],)]
+        roads = {1: road(0, 1000, 400, 1000) + ("Klevų g.", [6]), 2: road(3000, 1000, 3400, 1000) + ("Klevų g.", [6]),
+                 3: road(3400, 1000, 3500, 1000) + (None, [6])}
+        west, east = lambda *n: houses("Klevų g.", at(200, 1020), *n), lambda *n: houses("Klevų g.", at(3200, 1020), *n)
+        recs = places() + [street("ALYVU GATVE", VILLAGE_A), street("BERZU GATVE", VILLAGE_B), *more]
+
+        def leaves(lived):
+            with style_for("LT"):
+                return sr.Records(recs, CLASSES, links, normalize_name, disc_text).crowded(roads, lived)
+        self.assertEqual(leaves(west(1, 5) + east(5)), {2: {6}, 3: {6}})
+        self.assertEqual(leaves(west(5) + east(3, 5)), {1: {6}})
+        self.assertEqual((leaves(west(1, 5) + east(3)), leaves([])), ({}, {}))
+        with style_for("LT"):
+            r = sr.Records(recs, CLASSES, links, normalize_name, disc_text)
+            asked = {1: roads[1], 2: roads[2][:3] + ([],), 3: roads[3][:3] + ([],), (3, "KLEVU GATVE"): roads[3][:2] + ("KLEVU GATVE", [])}
+            names, added = r.assign(asked, True, west(1, 5) + east(5), {2: {6}, 3: {6}, (3, "KLEVU GATVE"): {6}})
+        # a record of its own, in the place around it, though the disc's record has links right there
+        self.assertEqual((names, [(x.text, x.parent & NO_PARENT) for x in added]), ({1: [6], 2: [7], 3: [], (3, "KLEVU GATVE"): [7]}, [("KLEVU GATVE", VILLAGE_B)]))
+
     def test_the_parts_of_one_street_of_a_town_are_one_record(self):
         """ALPHA's KLEVU GATVE in two parts, one beside a street of BETA: the houses of both name ALPHA."""
         roads = {1: road(0, 60, 400, 60) + ("Klevų g.", []), 2: road(3000, 60, 3400, 60) + ("Klevų g.", [])}
@@ -574,12 +595,16 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(line in [set(l) for l in self.on["BERZU GATVE", "VIECIUNAI"]], own, text)
         self.assertEqual(self.report["roads_by_houses"], 2)
 
-    def test_a_record_of_two_streets_has_the_numbers_of_both(self):
-        """KRANTO GATVE of VIECIUNAI, two parts on the disc, 500 m apart: the disc has a 4 on the west one, OSM one
-        on the east one too, and a 22 on each."""
-        name = "KRANTO GATVE", "VIECIUNAI"
+    def test_two_parts_of_a_record_with_one_number(self):
+        """KRANTO GATVE of VIECIUNAI, two parts on the disc, 4.7 km apart: the disc has a 4 on the west one, OSM one on
+        the east one, and a 22 on each. The west one, with fewer houses, goes on as KRANTO GATVE of LATEZERIS: it leaves
+        the record for that one, with the disc's numbers that OSM lacks."""
+        east, west = ("KRANTO GATVE", "VIECIUNAI"), ("KRANTO GATVE", "LATEZERIS")
         for number in (4, 22):
-            self.assertEqual((self.houses_at(name, number, 4600, -5500), self.houses_at(name, number, -100, -5500) > 0), (1, True), number)
+            self.assertEqual([self.houses_at(name, number, 4600, -5500) for name in (east, west)], [1, 0], number)
+            self.assertEqual([self.houses_at(name, number, -100, -5500) for name in (east, west)], [0, 1], number)
+        self.assertEqual([n for n in self.names if n[0] == "KRANTO GATVE"], [west, east])
+        self.assertEqual(self.report["records_left"], 1)
 
     def test_numbers_of_the_disc_whose_road_is_gone(self):
         """They go to a road nearby, not to the rest of the street, 1.4 km away."""

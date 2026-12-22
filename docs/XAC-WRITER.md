@@ -719,6 +719,11 @@ of a village without street names, a street that goes on behind a field.
 Destination entry has one street of a name in a settlement, with all its
 numbers, and the unit looks for the number in the record beside that street;
 in Lithuania 14,000 addresses had it in the record of another part.
+And the reverse (`Records.crowded`): V19 has the streets of a name in several
+villages of a commune in one record here and there. Where two parts of such a
+record have a house number in common, the one with fewer houses leaves it, for
+a record of its own or for that of the street it goes on as, and takes the
+disc's numbers on its links along; 4,000 addresses led to the other village.
 
 **House numbers from OSM** (`ntg1/osm_house_numbers.py`). A record per
 street holds groups: a flags byte (low nibble the left side, high
