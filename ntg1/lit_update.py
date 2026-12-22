@@ -2139,7 +2139,7 @@ def country_blocks(lit, name: str) -> tuple:
 
 
 def lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points: Optional[tuple] = None,
-                  move: bool = True, tell=None) -> dict:
+                  move: bool = True, tell=None, settled: Optional[tuple] = None) -> dict:
     """New LIT blocks for ``country`` (its name in the English country list, or its code) from the
     roads of a ``build_group`` report and the address points of ``osm``; the result is
     read back and compared (``check_update``). ``report["entry"]`` gets the counts.
@@ -2150,13 +2150,17 @@ def lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points: 
     (``lit_move``, unless ``move`` is false) and is updated there; the new blocks are in
     the result, and ``incoming`` is brought up to the new numbering in place. ``tell``:
     called now and then with (named road pieces done, of all, the pass: 0, and 1 or more
-    for a country that is entered again in the blocks it moved to), for progress."""
+    for a country that is entered again in the blocks it moved to), for progress.
+    ``settled``: the country's settlements and what its addresses say of them
+    (``lit_places.read``); those the data lacks are entered after the streets
+    (``lit_places.enter``, its counts in ``report["entry"]["places"]``)."""
     from .latin import style_for
     with style_for(country if len(country) == 2 else ""):         # Cyrillic as the country writes it
-        return _lit_for_tiles(lit, country, report, osm, incoming, points, move, tell)
+        return _lit_for_tiles(lit, country, report, osm, incoming, points, move, tell, settled)
 
 
-def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points, move: bool, tell=None) -> dict:
+def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points, move: bool, tell=None,
+                   settled: Optional[tuple] = None) -> dict:
     from .memory import apart
     first, last = country_blocks(lit, country)
     addresses, places = points if points is not None else entry_points(osm)
@@ -2225,6 +2229,13 @@ def _lit_for_tiles(lit, country: str, report: dict, osm, incoming: dict, points,
     for keep in passes:
         if "before" in keep:
             keep.pop("before").close()
+    if settled is not None:
+        from .lit_places import FAST, enter
+        ordinary = Roads()              # a place stands on a road that people live on
+        for v in report.values():
+            if isinstance(v, dict) and "roads" in v:
+                ordinary.extend(r for r in v["roads"] if not (r[4] and r[4].get("highway") in FAST))
+        blocks, _, stats["places"] = enter(lit, first, last, settled, incoming, (roads, ordinary), blocks)
     report["entry"] = stats
     return blocks
 

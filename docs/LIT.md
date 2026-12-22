@@ -149,7 +149,7 @@ Sub-ids are written `field.sub`. Fields without a name are open.
 |---|---|---|---|
 | 1 | `90` | **Root** (block 0, entry 0) | 518, 46 build stamps; 39, 40 constants 6,480,000 and 10,000,000; 74 → POI category directory; 54.16 → POI name index by category; 84 → raw tables; items = languages: 73 index, 55 three-byte code, 517 language id, 60.2 → country-name list in that language |
 | 2 | `98` | **Country** | 513 country number; 55 ISO codes (`MC`, `MCO`); 54.4 → town names; 54.3 → postcodes; 54.16 → POI index; 34 position; 62/61 box; items: 73 POI category → 60 |
-| 3 | `A0`–`A7` | **Town / place** | 102 → its name; 54.7 → street names; 54.3 → postcodes; 54.6; 54.16 → POI index; 34 position; 62/61 box; 533 a u32 id; 520–522 refs; items: 73 POI category → 60 list for that category |
+| 3 | `A0`–`A7` | **Town / place** | 57 = 1 a commune, 0 a locality; 102 → its name; 54.7 → street names; 54.3 → postcodes; 54.6 → its centres (type 36, by name); 54.16 → POI index; 34 position; 62/61 box; 533 a u32 id; 520 next place, 521 commune, 522 last entry; items: 73 POI category → 60 list for that category |
 | 4 | `93` | **Postcode area** | 102 → its name; 54.4 → towns; 54.7 → streets; 54.16; 54.6; 62/61 box |
 | 7 | `00`–`7F` | **Street** | 34 position; 85 (0…3); 62/61 box when 85 = 3; 52.10 house numbers (type 4098); items: 86 → name entry of a **crossing street**, optional 124 position, 125 |
 | 16, 5, 18 | `B8`, `E8`, `C8` | Street within a postcode area and similar | 54.x refs, 52.10 house numbers |
@@ -387,6 +387,22 @@ sets):
   prefix, items = the letters that follow it; Luxembourg city has five),
   and the first-letter item leads to that index. A letter below 0x80 is
   stored as a number, another as one byte (`Ü`).
+- *Layout of a list* (Dec 22, `lit_places.layout`): up to 50 names are one
+  page. A longer list has a letter index, and under each letter with more
+  than 50 names an index of its own, whose prefix is all that those names
+  have in common (`KELMIJOS SODU ` right under `KEL` in Vilnius). A letter
+  with 11 to 50 names has a page of its own; the smaller ones between
+  share pages of up to 50 names. So the names under a letter are never on
+  two pages. A name that is the prefix itself stands under an empty
+  letter. This gives every list of places and streets of Lithuania (V19
+  and V16) and Latvia page for page, and the town lists of Ireland
+  (39,947 names), Poland, Czechia, Slovenia and Romania; how letters with
+  accents count is not known (Luxembourg and Estonia differ in a few
+  lists), and POI name lists follow another rule.
+- *A name of several streets* leads to a set whose members are the names of
+  their places, the commune's own for its main place, then postcodes; or
+  to a group. A group (type 6) with items names its records (field 87),
+  one without is followed by them: 1,004 of Lithuania's 4,271 have items.
 - *A town's 43.7* is the last name of its list (for a locality, the last
   item of its set); *42.7* is the last entry of the list's structure: the
   last name-level set where there are any, else the same as 43.7.
@@ -611,13 +627,78 @@ all 66 rebuilt tiles, 84,126 streets):
 | Time | 9 minutes |
 
 Not done: postcodes of new streets (a new street is found by town, not by
-postcode), new places, POIs, the voice-entry lists, streets that OSM no
-longer has (they stay).
+postcode), new places outside Lithuania (next section), POIs, the
+voice-entry lists, streets that OSM no longer has (they stay).
+
+### New places (Dec 22, `ntg1/lit_places.py`)
+
+NAVTEQ named 1,771 places in Lithuania; OpenStreetMap has 20,925
+settlements there (5 cities, 359 towns, 18,973 villages, 1,588 hamlets).
+After the streets, `lit_for_tiles` enters those that the data lacks, for
+the countries of `lit_places.LEVELS` (Lithuania; `NTG1_PLACES` with other
+codes, or empty, overrides it). Only what the original has is written:
+
+- **A place without streets** is a locality without field 54.7: its name,
+  position, a box that is that point, an id, and a page (54.6) with the one
+  name, which leads to its centre (type 36). V19 has 17 of them in
+  Lithuania (V16 845), 376 in Estonia, 1,875 of 4,510 places in Greece and
+  4,259 of 5,957 in Romania. Nothing else in the file points at one, no
+  postcode area and no POI index. The commune's own 54.6 lists the centre
+  of every locality too, with the same id, and so it does here.
+- **The town list has every name once.** A name of several places leads to
+  a list of its own, whose owner is the name: a locality stands there by
+  its commune's name, a commune by the area above it, both with the
+  postcodes that tell it apart (`DOTNUVA (583XX)`, `KAUNO RAJONO
+  SAVIVALDYBE (541XX)`). `NOVA VES` has 56 in Czechia, a Polish name 82. New
+  ones have the commune's name; two of one name in a commune (126 + 57
+  here) also their postcode or the nearest larger place in brackets. A
+  place's 102 is its item in that list.
+- **The commune** is that of the nearest place of the disc in the same area
+  of admin level 6 (*seniūnija*), else of level 5: 788 of the 799
+  localities with a position have the commune this gives without them.
+- **On the disc already**: a place of the same name within 2.5 km (the
+  farthest of the 752 pairs is 2,310 m, the next 5,015 m). One that has no
+  centre gets it (634); nothing else of it changes.
+- **Position**: the nearest road that is no motorway or trunk road, within
+  2 km. 99% of the original's 2,497 centres are within 20 m of a road. 48%
+  of the settlements' nodes have a road within 100 m, 97% within 1 km.
+- **Streets**: `addr:city` names the settlement of 1,085,118 of the 1,085,313
+  addresses. A street with numbers of a settlement is entered in its
+  commune's list and, for a locality, in its street set, with the record
+  of the name within 400 m of the street or a new one; the houses of a
+  village without street names are a street record named like the village
+  (`BIJUNAI` in V19). A name that stood for a street elsewhere in the
+  commune gets a set of places. Every list is laid out again by the rule.
+- **Blocks**: the records are one run again, cut into blocks of up to 41 KB
+  (`Book.pack`) with empty blocks appended at the end of the file.
+
+`check_update` compares every old entry, `check_places` reads the result
+back (lists, owners, rings, boxes, each settlement by its name).
+
+Lithuania (the extract of December 2026):
+
+| | Before | After |
+|---|---|---|
+| Places | 1,771 | 21,033 |
+| Names of the town list | 1,682 | 15,376, 2,837 of them of several places (28 at most) |
+| Localities in a commune, at most | 21 | 148 |
+| Street sets | 1,235 | 18,119; 2,395 localities without streets |
+| Street names in the communes' lists | 43,630 | 65,694 |
+| Blocks | 52 | 118, the largest 45,681 bytes; 4.46 MB |
+| Addresses found by place, street and number: towns | 90.5% | 99.8% |
+| villages with street names | 27.8% | 99.4% |
+| villages without | 0% | 99.9% |
+
+"Before" is the country with its streets from OSM entered (V19 itself: 42.5%,
+7.8% and 0%); a fifth of the addresses, 222,061, was looked up. Ireland has 43,675 places, 39,947 names in its list and up to
+1,339 localities in a commune, so none of these sizes is new. Not checked:
+anything on a unit.
 
 ## Open
 
 - Meaning of the unnamed fields (table above), by comparing with XAC and
-  OSM: 533, 54.6, 54.21, 43.x/42.x, 520–522, 85, 56, 36, 134, 535, 64, 84.
+  OSM: 533, 54.21, 85, 36, 134, 535, 64, 84. New places have ids (533) from
+  600,000,000 on; the largest in every 40th block of V19 is 522,004,377.
 - Records 5, 16, 18 and the postcode side; the raw tables (type 24).
 - How the unit turns a LIT street into an XAC position
   (`CISGdbLitLocDescTransform`), and whether house numbers are matched

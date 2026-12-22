@@ -667,6 +667,24 @@ def _country_entry_input(code: str, new_paths, area, taken, extracts: str, cut: 
     return entry_points(osm), left
 
 
+def _country_places(code: str, extracts: str, cut: Optional[str] = None, workers: int = 1) -> Optional[tuple]:
+    """The country's settlements with what its addresses say of them (``lit_places.read``),
+    None for a country whose settlements are not entered (``lit_places.wanted``). ``cut``:
+    as for ``_country_entry_input``."""
+    from . import lit_places
+    from .osm_cut import records
+    from .osm_house_numbers import _raw_addresses
+    if not lit_places.wanted(code):
+        return None
+    paths = country(code).extracts
+    beside = [_beside_parts(p, cut, extracts) for p in paths]
+    if all(beside):
+        raw = ((xy, tags) for files in beside for _, _, xy, tags in records(files[0]))
+    else:
+        raw = (a for p in paths for a in _raw_addresses(road_extract(extract_file(p, extracts))))
+    return lit_places.read([extract_file(p, extracts) for p in paths], code, country(code).iso, raw, workers)
+
+
 def _beside_parts(path: str, cut: Optional[str], extracts: str):
     """(addresses file, map-only ways file) of the extract ``path`` in the parts'
     directory ``cut``, None unless both were written by a finished cut of the extract as
@@ -682,7 +700,8 @@ def _beside_parts(path: str, cut: Optional[str], extracts: str):
 
 # the modules whose code decides what destination entry and the map compute: a change to
 # any of them makes their cached results stale (stage_key)
-STAGE_MODULES = ("osm_country", "lit", "lit_update", "lit_move", "lit_country", "lit_writer", "lit_records",
+STAGE_MODULES = ("osm_country", "lit", "lit_update", "lit_places", "lit_move", "lit_country", "lit_writer",
+                 "lit_records",
                  "lit_build", "lit_street", "gdb", "gdb_country", "gdb_areas", "gdb_writer", "gdb_generate",
                  "latin", "lithuanian", "street_names", "osm_house_numbers", "model_osm", "osm_pbf", "osm_cut",
                  "osm_tile")
@@ -924,6 +943,11 @@ def _map_and_entry(disc, report: dict, progress=None, include=roads, extracts: s
     return tiles, blocks
 
 
+def _counts_only(entry: dict) -> dict:
+    """A country's destination-entry counts without the maps of moved entries."""
+    return {k: _counts_only(v) if isinstance(v, dict) else v for k, v in entry.items() if k != "renumbered"}
+
+
 def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str] = None, workers: int = 1) -> tuple:
     """Destination entry of ``map_and_entry``: (LIT blocks, {code: counts}, the road
     segments the tiles leave out and the map draws). ``workers``: processes that decode
@@ -961,11 +985,12 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
             # process held 1.9 GB beside the update's 11, Dec 19)
             points, segments = apart(lambda: _country_entry_input(code, new_paths, report_area(report), taken,
                                                                   extracts, cut))
+            settled = apart(lambda: _country_places(code, extracts, cut, workers))
             own = {t: v for t, v in report.items() if t in set(tiles)}
             # each country on the LIT as the ones before left it: blocks that point into two
             # countries (neighbours, shared indexes) carry both updates (Benelux: 10 or more)
             new = lit_for_tiles(Patched(lit, dict(blocks)) if blocks else lit, code, own, None, incoming, points=points,
-                                tell=say)
+                                tell=say, settled=settled)
             return segments, new, own["entry"], incoming
 
         def told(done, at=at):
@@ -985,7 +1010,7 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
         if at + 1 < countries:          # for the next country; decoding Germany's new blocks takes 17 minutes
             incoming = _with_references(incoming, Patched(lit, blocks), new)
         P.update(progress, "entry", at + 1, countries, "destination entry %s: %s"
-                 % (code, {k: v for k, v in entry[code].items() if k != "renumbered"}))
+                 % (code, _counts_only(entry[code])))
     P.finish(progress, "entry")
     return blocks, entry, left
 
@@ -1000,6 +1025,7 @@ def build(disc, codes, keep_regions=None, report: Optional[dict] = None, progres
     subset's report. ``licence``: the OSM licence notice in the disc's root
     (``odbl.notice``, ``report["licence_file"]``)."""
     import time
+    from . import lit_places
     from . import progress as P
     from . import subset
     from .xac_relayout import overlay
@@ -1028,7 +1054,8 @@ def build(disc, codes, keep_regions=None, report: Optional[dict] = None, progres
         replaced = {k: v for k, v in replaced.items() if k not in set(removed)}
         report["left_out_members_touched"] = dropped
     cache = os.path.expanduser(cache or os.path.join(BUILD_DIR, "-".join(codes)))
-    key = stage_key(replaced, added, report, extracts, sorted(keep_regions or ()), getattr(disc, "path", None))
+    key = stage_key(replaced, added, report, extracts, sorted(keep_regions or ()), getattr(disc, "path", None),
+                    sorted(c for c in codes if lit_places.wanted(c)))
     report["stage_key"] = key
     tiles, blocks = map_and_entry(view, report, progress, extracts=extracts, cache=cache, key=key,
                                   cut=os.path.join(cache, "clips"), workers=workers)
