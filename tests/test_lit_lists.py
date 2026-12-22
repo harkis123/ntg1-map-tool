@@ -68,5 +68,20 @@ class IndexTests(unittest.TestCase):
         self.assertEqual([letter for letter, _ in lst.index_content()[0][3]], [b"", 32, ord("K")])
 
 
+class GroupTests(unittest.TestCase):
+    """A name or a member of a locality's set that stands for several street records."""
+
+    def test_a_group_names_its_records_or_is_followed_by_them(self):
+        street = lambda x: Record(lu.STREET, [Field(34, 0, (x, 0)), Field(85, 0, 0)])
+        a, b, c, d = street(1), street(2), street(3), street(4)
+        named = Record(lu.GROUP, [Field(69, 0, 2)], [[Field(87, 0, Ref(5, 0))], [Field(87, 0, Ref(5, 7))]])
+        followed = Record(lu.GROUP, [Field(69, 0, 2), Field(87, 0, Ref(5, 6))])
+        s = session([a, named, street(9), followed, b, c, d])       # entries 0, 1-3, 4, 5, 6, 7, 8
+        commune = object.__new__(lu.Commune)
+        commune.s = s
+        self.assertEqual([r.entry for r in commune._records(Ref(5, 1))], [0, 7])
+        self.assertEqual([r.entry for r in commune._records(Ref(5, 5))], [6, 7])
+
+
 if __name__ == "__main__":
     unittest.main()

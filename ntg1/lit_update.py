@@ -303,7 +303,7 @@ class Session:
         self.group_members = set()      # ids of the records that follow a group record
         for bi, b in self.blocks.items():
             for r in b.records:
-                if r.type == GROUP:
+                if r.type == GROUP and not r.items:         # one with items names its records (field 87)
                     for m in self.following(r, r.get(69, default=0)):
                         self.group_members.add(id(m))
 
@@ -1176,7 +1176,8 @@ class Commune:
                 for page in lst.pages:
                     for item in page.items:
                         for r in self._records(item[0].value):
-                            self.sets_of[id(r)].append(len(self.localities))
+                            if len(self.localities) not in self.sets_of[id(r)]:
+                                self.sets_of[id(r)].append(len(self.localities))
             self.localities.append((loc, lst))
             ref = loc.get(520)
 
@@ -1189,6 +1190,8 @@ class Commune:
             return []
         if r.type == STREET:
             return [r]
+        if r.type == GROUP and r.items:         # its records by reference (a street of a locality's set)
+            return [x for it in r.items for x in self._records(it[-1].value, depth + 1)]
         if r.type == GROUP:
             out = []
             for m in self.s.following(r, r.get(69, default=0)):
