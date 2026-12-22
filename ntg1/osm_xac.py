@@ -441,7 +441,8 @@ def group_selection(tiles: dict, tables, level: int, within: dict, joins=(), als
                 xy[node] = (nodes[n][0] * kx, nodes[n][1] * ky)
                 ends.append(node)
             links[(t, i)] = GLink((t, i), ends[0], ends[1], l.word, tuple(l.pair))
-    graph = Graph(links, xy)
+    graph = Graph(links, xy, forbidden={(joined.get((t, n), (t, n)), (t, f), (t, g)) for t, tile in tiles.items()
+                                        for n, f, g in tile.forbidden if f in within[t] and g in within[t]})
     graph.border = {tn for group in at.values() if len(group) == 1 for tn in group
                     if tn in graph.at and tn not in inner}
     graph.border |= {tn for tn in map(tuple, also) if tn[0] in tiles and tn in graph.at and tn not in inner}
@@ -474,7 +475,7 @@ def _group_selection_packed(tiles: dict, tables, level: int, within: dict, at: d
     named = {}                                      # name -> node, of the nodes above
     for t, tile in tiles.items():
         names, may, nodes, links = names_of.get(t, {}), asked.get(t, ()), tile.nodes, tile.links
-        local = {}
+        local, number = {}, {}
         for i in within[t]:
             l = links[i]
             ends = []
@@ -495,7 +496,8 @@ def _group_selection_packed(tiles: dict, tables, level: int, within: dict, at: d
                 elif n in names:                    # a shared place is where its last link has it
                     net.place(k, nodes[n][0] * kx, nodes[n][1] * ky)
                 ends.append(k)
-            net.link(ends[0], ends[1], l.word, bool(l.pair and l.pair[0] & PAIR_TUNNEL))
+            number[i] = net.link(ends[0], ends[1], l.word, bool(l.pair and l.pair[0] & PAIR_TUNNEL))
+        net.forbidden += [(local[n], number[f], number[g]) for n, f, g in tile.forbidden if f in number and g in number]
     border = [tn for group in at.values() if len(group) == 1 for tn in group if tn in named and tn not in inner]
     border += [tn for tn in also if tn[0] in tiles and tn in named and tn not in inner]
     net.border = {tn: named[tn] for tn in border}
@@ -2387,12 +2389,14 @@ class _GroupTile:
     the tile. As objects, Germany's 443 tiles were 5 GB in the main process from the
     inputs to the levels (a half of a split tile comes with all its links), and what was
     left of them between the build's lasting data kept 3 GB from going back afterwards
-    (Dec 17). ``border`` is held as it is: the search marks the tails (``mark``)."""
+    (Dec 17). ``border`` is held as it is: the search marks the tails (``mark``). So are
+    the forbidden turns between the links."""
 
     def __init__(self, tile, links: set):
         need = {n for i in links for n in (tile.links[i].a, tile.links[i].b)} | set(tile.border)
         first = next(iter(tile.nodes))
         self.border = {n: list(tail) for n, tail in tile.border.items()}
+        self.forbidden = {t for t in tile.forbidden if t[1] in links and t[2] in links}
         self._pack({n: xy for n, xy in tile.nodes.items() if n in need or n == first},
                    {i: tile.links[i] for i in links})
 
@@ -2418,6 +2422,7 @@ class _GroupTile:
         if len(links) >= self.count:
             return
         nodes, kept = self.nodes, {i: l for i, l in self.links.items() if i in links}
+        self.forbidden = {t for t in self.forbidden if t[1] in kept and t[2] in kept}
         need = {n for l in kept.values() for n in (l.a, l.b)}
         first = next(iter(nodes))
         self._pack({n: xy for n, xy in nodes.items() if n in need or n in self.border or n == first}, kept)
@@ -2444,7 +2449,8 @@ def _base_name(t, new_border, moved=None, classes=None) -> str:
     if classes:
         parts.append(("classes", sorted(classes.items(), key=repr)))
     if classes is not None:
-        parts.append("new border nodes at level 2")     # the rule of _input_job
+        # the rules of _input_job
+        parts.append("new border nodes at level 2, no route over a forbidden turn")
     return "%s-%s-%s-%s" % (t, _JOB["stamps"][t], _stamp(*parts), "input" if classes is not None else "base")
 
 
@@ -2948,6 +2954,7 @@ def build_group(disc, tiles: list, osm, include=None, simplify_m: Optional[float
             if classes:
                 stamp.append(["classes"] + sorted((t, sorted(c.items(), key=repr)) for t, c in classes.items()))
             stamp.append("new pairs and old pairs whose road changed are one place at levels 3 and 4")
+            stamp.append("no route over a forbidden turn")
             if len(parts) > 1:
                 stamp.append(["by region"] + parts)     # one region: the key of the builds before
             if cache is not None:

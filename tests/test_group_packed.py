@@ -46,10 +46,19 @@ def packed(g: Graph) -> hl.PackedGraph:
     for n in g.at:
         number[n] = net.node()
         net.place(number[n], *g.xy[n])
-    for l in g.links.values():
-        net.link(number[l.a], number[l.b], l.word, hl.is_tunnel(l))
+    at = {i: net.link(number[l.a], number[l.b], l.word, hl.is_tunnel(l)) for i, l in g.links.items()}
     net.border = {n: number[n] for n in g.border}
+    net.forbidden = [(number[n], at[i], at[j]) for n, i, j in g.forbidden]
     return net
+
+
+def turns(rnd, links, share):
+    """A share of the turns between links that meet: {(node, from link, to link)}."""
+    at = {}
+    for i, l in links.items():
+        for n in (l.a, l.b):
+            at.setdefault(n, []).append(i)
+    return {(n, i, j) for n, here in at.items() for i in here for j in here if i != j and rnd.random() < share}
 
 
 def needs_library(test):
@@ -72,6 +81,19 @@ class TransitMarksTests(unittest.TestCase):
                 self.assertEqual(len(got), len(g.links))
                 self.assertEqual(self.chosen(g, got), want, (seed, levels, avoid))
             self.assertGreater(len(want), 20)
+
+    def test_forbidden_turns(self):
+        needs_library(self)
+        other = 0
+        for seed in range(10):
+            rnd = random.Random(400 + seed)
+            g, t = lattice(rnd), tables(rnd)
+            free = hl.transit_links(g, t, hl.ALL_LEVELS, (hl.is_tunnel,))
+            g.forbidden = turns(rnd, g.links, 0.25)
+            want = hl.transit_links(g, t, hl.ALL_LEVELS, (hl.is_tunnel,))
+            self.assertEqual(self.chosen(g, hl.transit_marks(packed(g), t, hl.ALL_LEVELS, True)), want, seed)
+            other += want != free
+        self.assertEqual(other, 10)
 
     def test_links_of_no_length_and_links_due_north(self):
         """Seen from its far end a link of no length heads 0 as from its near end, not
@@ -217,7 +239,7 @@ class GroupSelectionTests(unittest.TestCase):
     def test_the_links_of_the_object_form(self):
         needs_library(self)
         size = 7
-        some = 0
+        some = other = 0
         for seed in range(12):
             rnd = random.Random(seed)
             group, within = tiles(rnd, size=size)
@@ -238,7 +260,14 @@ class GroupSelectionTests(unittest.TestCase):
             part = {k: group[k] for k in ("T1", "T2")}
             self.assertEqual(ox.group_selection(part, t, 3, within, joins, also, packed=True),
                              ox.group_selection(part, t, 3, within, joins, also, packed=False))
+            free = ox.group_selection(group, t, 3, within, joins, also)
+            for tile in group.values():                 # some turns of links the level does not have, too
+                tile.forbidden = turns(rnd, tile.links, 0.2)
+            want = ox.group_selection(group, t, 3, within, joins, also, packed=False)
+            self.assertEqual(ox.group_selection(group, t, 3, within, joins, also, packed=True), want, seed)
+            other += want != free
         self.assertGreater(some, 2000)
+        self.assertGreater(other, 8)
 
     def test_the_default_is_the_array_form_with_the_library(self):
         needs_library(self)
@@ -295,12 +324,15 @@ class GroupTileTests(unittest.TestCase):
             rnd = random.Random(seed)
             group, within = tiles(rnd)
             t = tables(rnd)
+            for tile in group.values():
+                tile.forbidden = turns(rnd, tile.links, 0.1)
             packed_tiles = {k: ox._GroupTile(tile, set(tile.links)) for k, tile in group.items()}
             for form in (True, False):
                 want = ox.group_selection(group, t, 3, within, packed=form)
                 self.assertEqual(ox.group_selection(packed_tiles, t, 3, within, packed=form), want)
             for k, tile in packed_tiles.items():
                 tile.keep(want[k])
+                self.assertEqual(tile.forbidden, {f for f in group[k].forbidden if f[1] in want[k] and f[2] in want[k]})
             self.assertEqual(ox.group_selection(packed_tiles, t, 4, want), ox.group_selection(group, t, 4, want))
 
 

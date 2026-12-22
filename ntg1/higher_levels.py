@@ -128,7 +128,7 @@ def link_costs(graph: Graph, tables: CostTables) -> dict:
 
 def _best_routes(graph: Graph, cost: dict, bend: list, source) -> tuple:
     """Cheapest way from a node to every (link, entry end), with the bend penalty of the
-    cost model. Returns (cost, predecessor) by state."""
+    cost model and without the forbidden turns. Returns (cost, predecessor) by state."""
     dist, prev, queue, n = {}, {}, [], 0
     for i, e in graph.at[source]:
         if travel(graph.links[i].word, e) in (0, 1):
@@ -142,8 +142,9 @@ def _best_routes(graph: Graph, cost: dict, bend: list, source) -> tuple:
         i, e = state
         heading = graph.heading(i, e)
         per_degree = bend[graph.links[i].cls]
-        for j, f in graph.at[graph.links[i].node(1 - e)]:
-            if j == i or travel(graph.links[j].word, f) not in (0, 1):
+        node = graph.links[i].node(1 - e)
+        for j, f in graph.at[node]:
+            if j == i or travel(graph.links[j].word, f) not in (0, 1) or (node, i, j) in graph.forbidden:
                 continue
             turn = abs((graph.heading(j, f) - heading + 180) % 360 - 180)
             nd = d + cost[j] + per_degree * turn
@@ -174,11 +175,25 @@ def _processes() -> int:
     return int(max(1, min(WORKERS, free // own)))
 
 
+def banned_after(graph: Graph) -> dict:
+    """{(link, entry end): the links that may not be entered at the far end}, of the turns
+    in ``graph.forbidden``. A link with both ends at the node is left out: which of its
+    ends the turn means is not known, and the disc's node record cannot say it either
+    (``turn_restrictions.node_metadata``)."""
+    out = {}
+    for n, i, j in graph.forbidden:
+        a, b = graph.links.get(i), graph.links.get(j)
+        if a is not None and b is not None and a.a != a.b and b.a != b.b and n in (a.a, a.b):
+            out.setdefault((i, 1 if a.a == n else 0), set()).add(j)
+    return out
+
+
 class _Search:
     """What the search from every border node shares, computed once per graph: for each
     node the links that may be entered there (in ``graph.at`` order, so the queue breaks
-    ties as ``_best_routes`` does) with their cost and heading, and the heading and bend
-    rate of each state. The same numbers as ``_best_routes``, looked up instead of
+    ties as ``_best_routes`` does) with their cost and heading, the heading and bend
+    rate of each state, and for a state with a forbidden turn at its end the links that
+    are left (``after``). The same numbers as ``_best_routes``, looked up instead of
     recomputed."""
 
     def __init__(self, graph: Graph, cost: dict, bend: list):
@@ -192,6 +207,8 @@ class _Search:
             self.rate[i] = bend[l.cls]
         self.enter = {n: [(i, e, cost[i], self.heading[(i, e)]) for i, e in rows if (i, e) in self.heading]
                       for n, rows in graph.at.items()}
+        self.after = {st: [r for r in self.enter[self.exit[st]] if r[0] not in links]
+                      for st, links in banned_after(graph).items() if st in self.exit}
 
     def best_routes(self, source) -> tuple:
         dist, prev, queue, n = {}, {}, [], 0
@@ -200,7 +217,7 @@ class _Search:
             dist[(i, e)] = c
             push(queue, (c, n, (i, e)))
             n += 1
-        heading, rate, exit_, enter = self.heading, self.rate, self.exit, self.enter
+        heading, rate, exit_, enter, after = self.heading, self.rate, self.exit, self.enter, self.after
         while queue:
             d, _, state = pop(queue)
             if d > dist[state]:
@@ -208,7 +225,7 @@ class _Search:
             i = state[0]
             h = heading[state]
             per_degree = rate[i]
-            for j, f, c, hj in enter[exit_[state]]:
+            for j, f, c, hj in after[state] if state in after else enter[exit_[state]]:
                 if j == i:
                     continue
                 nd = d + c + per_degree * abs((hj - h + 180) % 360 - 180)
@@ -253,7 +270,8 @@ def _through_part(args) -> set:
 
 class _NativeSearch:
     """``_Search`` in compiled code (``native``): the graph as arrays of states (link,
-    entry end) and nodes, in the order the Python search takes them."""
+    entry end) and nodes, in the order the Python search takes them. A state with a
+    forbidden turn at its end leaves its link at a node of its own (``part_nodes``)."""
 
     def __init__(self, lib, graph: Graph, cost: dict, bend: list):
         from array import array
@@ -283,8 +301,10 @@ class _NativeSearch:
                     ar_state.append(s)
             en_ptr.append(len(en_state))
             ar_ptr.append(len(ar_state))
+        part_nodes({state[st]: {link_index[j] for j in links} for st, links in banned_after(graph).items() if st in state},
+                   st_link, st_exit, en_ptr, en_state, en_cost, ar_ptr)
         self.arrays = (st_link, st_exit, st_head, st_rate, en_ptr, en_state, en_cost, ar_ptr, ar_state)
-        self.n_nodes, self.n_states = len(nodes), len(state)
+        self.n_nodes, self.n_states = len(en_ptr) - 1, len(state)
 
     def through(self, sources, border) -> set:
         import ctypes
@@ -304,6 +324,22 @@ class _NativeSearch:
                                    ptr(srcs, i32), len(srcs), ptr(targets, i32), len(targets), used)
         demand(rc == 0, "The route search ran out of memory")
         return {self.links[k] for k in range(len(self.links)) if used[k]}
+
+
+def part_nodes(banned: dict, st_link, st_exit, en_ptr, en_state, en_cost, ar_ptr) -> None:
+    """Forbidden turns in the arrays of the compiled search, which knows none: each state
+    in ``banned`` ({state: links that may not be entered behind it}) gets a node of its
+    own to leave its link at, behind the nodes there are, where only the other links can
+    be entered. It still arrives at its real node (``ar_ptr``), where routes end."""
+    for s in sorted(banned):
+        n = st_exit[s]
+        st_exit[s] = len(en_ptr) - 1
+        for k in range(en_ptr[n], en_ptr[n + 1]):
+            if st_link[en_state[k]] not in banned[s]:
+                en_state.append(en_state[k])
+                en_cost.append(en_cost[k])
+        en_ptr.append(len(en_state))
+        ar_ptr.append(ar_ptr[-1])
 
 
 def _through_native(lib, graph: Graph, cost: dict, bend: list) -> set:
@@ -389,7 +425,9 @@ def transit_links(graph: Graph, tables: CostTables, levels=(7,), avoid=(), in_or
     ``levels``: also search with only the links of class <= level, as the router does far
     from start and destination. ``avoid``: tests for links a route option excludes (for
     example ``is_tunnel``); each gives one more search without those links. The result is
-    the union. ``graph.border`` may hold the border nodes of any level.
+    the union. ``graph.border`` may hold the border nodes of any level. No route makes a
+    forbidden turn (``graph.forbidden``): the router does not either, and a level that
+    holds only the way with that turn sends it past the junction to the next one.
 
     Two routes can cost the same to the last bit (OSM has roads drawn twice over the same
     nodes: a two-way road and a one-way one in Poland's PL07); which of them is taken
@@ -413,7 +451,8 @@ def transit_links(graph: Graph, tables: CostTables, levels=(7,), avoid=(), in_or
     used = set()
     for keep in keeps:
         part = Graph({i: l for i, l in graph.links.items() if i in keep} if in_order
-                     else {i: graph.links[i] for i in keep}, graph.xy)
+                     else {i: graph.links[i] for i in keep}, graph.xy,
+                     forbidden={t for t in graph.forbidden if t[1] in keep and t[2] in keep})
         part.border = {n for n in graph.border if n in part.at}
         used |= _through_routes(part, cost, tables.auxiliaryValues)
     return used
@@ -430,7 +469,8 @@ class PackedGraph:
     metres (the last call for a node counts, as with ``Graph.xy``); ``link(a, b, word,
     tunnel)`` adds a link between two nodes, in the order a ``Graph``'s dict would have
     them. ``border``: {name: node} of the outer border nodes (the name as the object
-    form has it: the searches start from them in the order of ``str(name)``)."""
+    form has it: the searches start from them in the order of ``str(name)``).
+    ``forbidden``: the forbidden turns, (node, from link, to link) by their numbers."""
 
     def __init__(self):
         from array import array
@@ -438,6 +478,7 @@ class PackedGraph:
         self.tunnel = bytearray()
         self.x, self.y = array("d"), array("d")
         self.border = {}
+        self.forbidden = []
 
     def node(self) -> int:
         self.x.append(0.0)
@@ -520,6 +561,12 @@ def transit_marks(net: PackedGraph, tables: CostTables, levels=(7,), avoid_tunne
             if s >= 0:
                 ar_state[ar_at[n]] = s
                 ar_at[n] += 1
+    banned = {}                                 # as banned_after
+    for n, f, t in net.forbidden:
+        if a[f] != b[f] and a[t] != b[t] and n in (a[f], b[f]) and state[2 * f + (a[f] == n)] >= 0:
+            banned.setdefault(state[2 * f + (a[f] == n)], set()).add(t)
+    part_nodes(banned, st_link, st_exit, en_ptr, en_state, en_cost, ar_ptr)
+    n_nodes = len(en_ptr) - 1
     del en_at, ar_at, state, cost
     # the parts: what transit_links makes of its levels and its tests, one mask each. Two
     # parts are the same links when they take the same of the kinds (class, tunnel or not)
@@ -594,7 +641,10 @@ def restricted(graph: Graph, links: set) -> Graph:
 
 
 def kept_nodes(graph: Graph, links: set) -> set:
-    """Nodes of a selected network that stay nodes one level up."""
+    """Nodes of a selected network that stay nodes one level up: border nodes, nodes where
+    it branches or ends, where the road class changes, where opposite one-ways meet, and
+    where the turn from one of two links into the other is forbidden (one link over both
+    would allow it: the node's record has to say it)."""
     near = {}
     for i in links:
         link = graph.links[i]
@@ -608,6 +658,8 @@ def kept_nodes(graph: Graph, links: set) -> set:
             kept.add(node)
         elif _conflict(_travel_through(inc[0], node), _travel_through(inc[1], node, leaving=True)):
             kept.add(node)              # opposite one-ways meet: a higher-level link has one direction
+        elif (node, inc[0].id, inc[1].id) in graph.forbidden or (node, inc[1].id, inc[0].id) in graph.forbidden:
+            kept.add(node)
     return kept
 
 

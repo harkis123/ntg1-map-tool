@@ -7,6 +7,7 @@ from struct import pack
 from tests.support import require_iso
 
 from ntg1 import higher_levels as hl
+from ntg1 import native
 from ntg1.local_records import GLink, Graph, travel
 
 LOCAL = 0x020110A4          # class 4, two-way
@@ -58,6 +59,66 @@ class RuleTests(unittest.TestCase):
         g2.links[1].pair = (0x8800, 0)                              # a tunnel on the main road
         self.assertEqual(hl.transit_links(g2, Tables), {0, 1, 2, 3})
         self.assertEqual(hl.transit_links(g2, Tables, avoid=(hl.is_tunnel,)), {0, 1, 2, 3, "up", "down"})
+
+    def test_no_route_makes_a_forbidden_turn(self):
+        """The router obeys the node records, so a level that holds only the way with the
+        forbidden turn sends it past the junction: Vilnius to Siauliai went 22 km round the
+        bypass of Panevezys, whose loop slip roads level 2 had left out for a shorter way
+        that turned back over a turn OSM forbids."""
+        for off in (False, True):
+            g = grid_graph()
+            g.forbidden = {(1, 0, 1)}                               # no way on along the main road at node 1, east
+            saved = native._LIB, native._TRIED
+            try:
+                if off:
+                    native._LIB, native._TRIED = None, True         # the Python search
+                self.assertEqual(hl.transit_links(g, Tables), {0, 1, 2, 3, "up", "down"})
+                g.forbidden |= {(1, 1, 0)}                          # nor back: the main road from 1 to 3 is off
+                self.assertEqual(hl.transit_links(g, Tables), {0, 3, "up", "down"})
+                g.forbidden |= {(1, 0, "up")}                       # east there is no way at all, west there is
+                self.assertEqual(hl.transit_links(g, Tables), {0, 3, "up", "down"})
+                g.forbidden |= {(3, 3, "down")}
+                self.assertEqual(hl.transit_links(g, Tables), set())
+            finally:
+                native._LIB, native._TRIED = saved
+
+    def test_a_link_with_both_ends_at_the_node_has_no_forbidden_turn(self):
+        g = grid_graph()
+        g.links["loop"] = GLink("loop", 2, 2, LOCAL)
+        g = Graph(g.links, g.xy, g.border, {(2, "loop", 1), (2, 1, "loop"), (2, 1, 2), (2, "gone", 1), (4, 1, 2)})
+        self.assertEqual(hl.banned_after(g), {(1, 0): {2}})
+
+    def test_the_searches_agree_with_forbidden_turns(self):
+        """``_best_routes``, ``_Search`` and the compiled search on lattices where a third of
+        the turns is forbidden: the same links, and no forbidden turn on a cheapest route."""
+        import random
+        for seed in range(6):
+            rnd = random.Random(300 + seed)
+            links, xy = {}, {}
+            for x in range(10):
+                for y in range(10):
+                    xy[(x, y)] = (500.0 * x + rnd.choice((0, 0, 40, -70)), 500.0 * y + rnd.choice((0, 0, 30)))
+                    for dx, dy in ((1, 0), (0, 1), (1, 1)):
+                        if x + dx < 10 and y + dy < 10 and rnd.random() < (0.95 if dx + dy == 1 else 0.2):
+                            i = (x, y, dx, dy)
+                            links[i] = GLink(i, (x, y), (x + dx, y + dy), rnd.choice((LOCAL, MAIN, MAIN, LOCAL | 0x10, MAIN | 0x08)))
+            g = Graph(links, xy)
+            g.border = {n for n in xy if n[0] in (0, 9) and n in g.at}
+            g.forbidden = {(n, i, j) for n, here in g.at.items() for i, _ in here for j, _ in here if i != j and rnd.random() < 0.33}
+            cost = hl.link_costs(g, Tables)
+            search = hl._Search(g, cost, Tables.auxiliaryValues)
+            nodes = sorted(g.border, key=str)
+            free = Graph(links, xy, g.border)
+            for source in nodes:
+                dist, prev = hl._best_routes(g, cost, Tables.auxiliaryValues, source)
+                self.assertEqual(search.best_routes(source), (dist, prev))
+                for (j, f), (i, e) in prev.items():
+                    self.assertNotIn((links[i].node(1 - e), i, j), g.forbidden)
+            python = search.through(nodes, nodes)
+            self.assertNotEqual(python, hl._Search(free, cost, Tables.auxiliaryValues).through(nodes, nodes))
+            if native.library() is not None:
+                compiled = hl._NativeSearch(native.library(), g, cost, Tables.auxiliaryValues)
+                self.assertEqual(compiled.through(nodes, nodes), python, seed)
 
     def test_shared_search_is_the_plain_search(self):
         """``_Search`` (turn data computed once, the searches spread over workers) finds the
@@ -177,6 +238,16 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3}), {0, 3, 4})
         self.assertEqual(len(hl.merged_links(g, {0, 1, 2, 3})), 2)
         self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3, "up", "down"}), {0, 1, 3, 4})
+
+    def test_a_run_ends_where_the_turn_along_it_is_forbidden(self):
+        """One link over both would allow it; between two links the node's record forbids it."""
+        g = grid_graph()
+        for turn in ((2, 1, 2), (2, 2, 1)):
+            g.forbidden = {turn}
+            self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3}), {0, 2, 4})
+            self.assertEqual(hl.merged_links(g, {0, 1, 2, 3}), [[(0, 0), (1, 0)], [(2, 0), (3, 0)]])
+        g.forbidden = {(2, 1, "stub"), (2, "stub", 2)}              # a turn into a road the level does not have
+        self.assertEqual(hl.kept_nodes(g, {0, 1, 2, 3}), {0, 4})
 
     def test_a_run_is_one_way_when_a_piece_is(self):
         """The disc merges two-way and one-way pieces into one higher-level link, which is
