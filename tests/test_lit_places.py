@@ -114,6 +114,49 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual([atlas.settlement_of("PALANGA", (x, 0)) for x in (7000, 20000, 40000)], [0, 0, None])
         self.assertEqual([atlas.settlement_of("KLAMPIAI", (x, 0)) for x in (4000, 20000)], [1, None])
 
+    @staticmethod
+    def _town_with_quarters(name: str, *quarters):
+        """(its settlements, ``Atlas.apart``, its municipality) of a town at (0, 0) in
+        ``APART`` with ``quarters`` = (name, metres north of it)."""
+        ring = [(-9000, -40000), (9000, -40000), (9000, 40000), (-9000, 40000), (-9000, -40000)]
+        area, settlements = lp.Area(list(zip(ring, ring[1:]))), [lp.Settlement(name, (0, 0), 4, 15000),
+                                                                 lp.Settlement("MILDA", (0, 5200), 3, 50)]
+        apart = lp._quarters(settlements, [lp.Settlement(q, (0, y), 0, 0) for q, y in quarters], lp.APART["LT"], [area])
+        return settlements, apart, area
+
+    @staticmethod
+    def _addresses(town: str, *houses) -> list:
+        """The raw addresses of ``houses`` = (street, metres north of the town, number)."""
+        return [((0.0, y * 0.000009), {"addr:city": town, "addr:street": street, "addr:housenumber": str(n)})
+                for street, y, n in houses]
+
+    def test_quarters_that_are_entered(self):
+        """Not one at the town's node, nor beside the settlement of its name; that of the name in
+        another municipality (90 km) is none of the town's places."""
+        found, apart, _ = self._town_with_quarters("PALANGA", ("SVENTOJI", 10000), ("CENTRAS", 900), ("MILDA", 5000),
+                                                   ("KUNIGISKIAI", 2900), ("SVENTOJI", 90000))
+        self.assertEqual([(st.name, st.point[1], st.rank) for st in found[2:]],
+                         [("SVENTOJI", 10000, 3), ("KUNIGISKIAI", 2900, 0), ("SVENTOJI", 90000, 0)])
+        self.assertEqual(apart, {0: (4500.0, [2])})
+        self.assertEqual(sorted(lp.Atlas(found, [], apart).by_name), ["MILDA", "PALANGA", "SVENTOJI"])
+
+    def test_streets_of_a_quarter_whose_addresses_name_the_town(self):
+        """The street is one place's, that of most of its houses: one of JUROS is nearer to
+        the town."""
+        found, apart, area = self._town_with_quarters("PALANGA", ("SVENTOJI", 10000), ("KUNIGISKIAI", 2900))
+        homes = lp.Homes(lp.Atlas(found, [[("", area)]], apart), self._addresses(
+            "Palanga", ("Jūros g.", 9500, 1), ("Jūros g.", 10200, 2), ("Jūros g.", 4900, 3), ("Vytauto g.", 200, 4),
+            ("Pušų g.", 3000, 5), ("Liepojos pl.", 5400, 6)))
+        self.assertEqual((list(homes.number), list(homes.home)), ([1, 2, 3, 4, 5, 6], [2, 2, 2, 0, 0, 0]))
+
+    def test_a_town_that_is_only_its_quarters_has_their_streets_too(self):
+        found, apart, area = self._town_with_quarters("NERINGA", ("NIDA", -600), ("JUODKRANTE", 27000))
+        homes = lp.Homes(lp.Atlas(found, [[("", area)]], apart), self._addresses(
+            "Neringa", ("Taikos g.", -900, 5), ("L. Rėzos g.", 27100, 7), ("Smiltynės pl.", 12000, 9)))
+        self.assertEqual((list(homes.number), list(homes.home)), ([5, 7, 9, 5, 7], [0, 0, 0, 2, 3]))
+        self.assertEqual([name for _, name, _ in homes.points][3:], ["Taikos g.", "L. Rėzos g."])
+        self.assertEqual([k for _, _, k in homes.points], [0, 1, 2, 3, 4])
+
     def test_whose_houses_stand_beside_a_road(self):
         near, far = lp.Settlement("A", (0, 0), 3, 9), lp.Settlement("B", (9000, 0), 3, 9)
         near.numbers = [((500, 60), 1), ((800, -70), 2), ((500, 400), 3)]

@@ -50,9 +50,16 @@ CENTRE = 36                     # a named point: a POI, or the centre of a place
 FULL = 50                       # most names on a page; a letter with more has an index of its own
 BIG = 11                        # a letter with this many names has a page of its own
 KINDS = {"city": 5, "town": 4, "village": 3, "hamlet": 2, "isolated_dwelling": 1}
+QUARTERS = ("suburb", "quarter", "neighbourhood")       # of a town; of these the first two are entered by name
 # the countries whose settlements are entered: the admin levels of the areas that the
 # disc's communes stand for, and of the areas above them (``NTG1_PLACES``: which of them)
 LEVELS = {"LT": ("6", "5")}     # seniūnija, savivaldybė
+# places of their own that OpenStreetMap has as quarters of a town kilometres away, and whose
+# addresses say the town: {country: {town: (metres, quarters)}}. A street whose houses are that
+# near to one of them is that one's.
+APART = {"LT": {"NERINGA": (3000.0, ("NIDA", "PREILA", "PERVALKA", "JUODKRANTE", "ALKSNYNE")),
+                "PALANGA": (4500.0, ("SVENTOJI",)), "KLAIPEDA": (1700.0, ("GIRULIAI", "MELNRAGE"))}}
+APART_M = 1500.0                # a quarter is entered if its node is farther than this from a town's
 SAME_M = 2500.0                 # a place of the same name this near is the settlement (V19: up to 2,310 m, then 5,015)
 FAST = ("motorway", "motorway_link", "trunk", "trunk_link")      # no place stands on these roads
 ROAD_M = 2000.0                 # a place stands on the nearest road, as the original's do, if one is this near
@@ -156,7 +163,7 @@ class Area:
 class Settlement:
     name: str                   # as the disc spells it
     point: tuple                # of its node, native
-    rank: int                   # ``KINDS``
+    rank: int                   # ``KINDS``; 0: a quarter of a town, whose streets are the town's
     people: int
     zones: tuple = ()           # the areas it lies in, by ``Atlas.levels`` (None: in none)
     codes: Counter = field(default_factory=Counter)     # postcode -> its addresses
@@ -166,13 +173,15 @@ class Settlement:
 
 class Atlas:
     """A country's settlements and the administrative areas they lie in. ``levels``: for
-    each admin level the areas [(name, ``Area``)], the finest level first."""
+    each admin level the areas [(name, ``Area``)], the finest level first. ``apart``: {a
+    town: (metres, settlements that its addresses there do not name)} (``APART``)."""
 
-    def __init__(self, settlements: list, levels: list):
-        self.settlements, self.levels = settlements, levels
+    def __init__(self, settlements: list, levels: list, apart: Optional[dict] = None):
+        self.settlements, self.levels, self.apart = settlements, levels, apart or {}
         self.by_name = defaultdict(list)
         for i, st in enumerate(settlements):
-            self.by_name[st.name].append(i)
+            if st.rank:
+                self.by_name[st.name].append(i)
             st.zones = self.zones(st.point)
 
     def zones(self, point) -> tuple:
@@ -223,8 +232,9 @@ def _boundary(relation: tuple, ways: dict, nodes: dict) -> Optional[Area]:
 
 def read_atlas(paths: list, code: str, iso: str, workers: int = 1) -> Atlas:
     """The settlements of the country (``place`` = ``KINDS``, with a name, inside its
-    border) from its extracts. A Geofabrik extract holds a strip of the neighbours too:
-    509 of the 21,434 settlements in Lithuania's are Latvian, Belarusian or Polish."""
+    border) from its extracts, then the quarters of its towns. A Geofabrik extract holds a
+    strip of the neighbours too: 509 of the 21,434 settlements in Lithuania's are Latvian,
+    Belarusian or Polish."""
     from .osm_pbf import read_osm
     levels = LEVELS[code]
 
@@ -236,7 +246,7 @@ def read_atlas(paths: list, code: str, iso: str, workers: int = 1) -> Atlas:
         got = read_osm(path, relations=area, workers=workers).relations
         lines = {ref for _, members in got.values() for kind, ref, _ in members if kind == "way"}
         osm = read_osm(path, ways=lambda t: False, way_ids=lines, workers=workers,
-                       node_tags=lambda t: t.get("place") in KINDS and bool(t.get("name")))
+                       node_tags=lambda t: (t.get("place") in KINDS or t.get("place") in QUARTERS) and bool(t.get("name")))
         relations.update(got)
         ways.update(osm.ways)
         nodes.update(osm.nodes)
@@ -248,14 +258,44 @@ def read_atlas(paths: list, code: str, iso: str, workers: int = 1) -> Atlas:
             by_level[relations[rid][0]["admin_level"]].append((disc_name(relations[rid][0].get("name", "")), inside))
     if not by_level["2"]:
         raise LitError("the extracts of %s have no closed border of the country" % code)
-    settlements = []
+    settlements, quarters = [], []
     for n in sorted(found):
         place, t = found[n]
         point, name = native(*place), disc_name(t["name"])
         if name and any(point in inside for _, inside in by_level["2"]):
             people = re.match(r"\d+", t.get("population", ""))
-            settlements.append(Settlement(name, point, KINDS[t["place"]], int(people.group()) if people else 0))
-    return Atlas(settlements, [by_level[level] for level in levels])
+            st = Settlement(name, point, KINDS.get(t["place"], 0), int(people.group()) if people else 0)
+            (settlements if st.rank else quarters).append(st)
+            if t["place"] == QUARTERS[2]:
+                st.zones = None                 # only for ``APART``
+    apart = _quarters(settlements, quarters, APART.get(code, {}), [area for _, area in by_level[levels[-1]]])
+    return Atlas(settlements, [by_level[level] for level in levels], apart)
+
+
+def _quarters(settlements: list, quarters: list, apart: dict, areas: list) -> dict:
+    """Add to ``settlements`` the ``quarters`` of towns that are to be found by name: those
+    that are places of their own (``apart``: ``APART``'s of the country), in the same of
+    ``areas`` as the town, and those whose node is not at a town's; not one with a settlement
+    of its name near, which is the same. Returns ``Atlas.apart``."""
+    out, towns = {}, [(i, st) for i, st in enumerate(settlements) if st.rank >= 4]
+    for i, town in towns:
+        metres, names = apart.get(town.name, (0.0, ()))
+        around = [area for area in areas if town.point in area] if names else ()
+        own = [q for q in quarters if q.name in names and any(q.point in area for area in around)]
+        for q in own:
+            q.rank = KINDS["village"]
+        if own:
+            out[i] = (metres, list(range(len(settlements), len(settlements) + len(own))))
+            settlements += own
+    by_name = defaultdict(list)
+    for st in settlements:
+        by_name[st.name].append(st.point)
+    for q in quarters:
+        if not q.rank and q.zones is not None and all(distance_m(p, q.point) > SAME_M for p in by_name[q.name]) \
+                and all(distance_m(town.point, q.point) > APART_M for _, town in towns):
+            settlements.append(q)
+            by_name[q.name].append(q.point)
+    return out
 
 
 class Homes:
@@ -264,7 +304,9 @@ class Homes:
     ``home`` for its number. OpenStreetMap's Lithuanian addresses name their settlement in
     ``addr:city`` (1,085,118 of 1,085,313). ``unknown``: {place in ``home``: the name} of
     those with no such settlement near, ``lone``: [(point, name, numbers)] of the same
-    without a street."""
+    without a street. The addresses of a quarter that is a place of its own name the town
+    (``Atlas.apart``): they are the quarter's. Where a quarter is at the town's node, the
+    town is no place besides its quarters (Neringa), and has them all too."""
 
     def __init__(self, atlas: Atlas, raw=()):
         from array import array
@@ -273,7 +315,7 @@ class Homes:
         self.unknown, self.lone = {}, []
         self.lost = Counter()           # addresses without a settlement: by what was missing
         from .osm_house_numbers import house_numbers
-        names = {}
+        names, apart = {}, defaultdict(list)    # (town with quarters apart, street) -> its addresses
         for (lon, lat), tags in raw:
             street = tags.get("addr:street")
             told = tags.get("addr:city") if street else tags.get("addr:place") or tags.get("addr:city")
@@ -300,9 +342,26 @@ class Homes:
                     st.numbers += [(point, n) for n in numbers if n < 1 << 20]
                     continue
             for n in numbers:
+                if i in atlas.apart:
+                    apart[(i, street)].append(len(self.number))
                 self.points.add(point, street, len(self.number))
                 self.number.append(n if n < 1 << 20 else 0)
                 self.home.append(-1 if i is None else i)
+        for (i, street), ks in apart.items():
+            (metres, quarters), town = atlas.apart[i], atlas.settlements[i].point
+            xs, ys = sorted(self.points.xs[k] for k in ks), sorted(self.points.ys[k] for k in ks)
+            middle = (xs[len(xs) // 2], ys[len(ys) // 2])
+            off, q = min((distance_m(atlas.settlements[q].point, middle), q) for q in quarters)
+            both = any(distance_m(atlas.settlements[q].point, town) < APART_M for q in quarters)
+            if off > metres or (not both and distance_m(town, middle) < off):
+                continue
+            for k in ks:
+                if both:
+                    self.points.add((self.points.xs[k], self.points.ys[k]), street, len(self.number))
+                    self.number.append(self.number[k])
+                    self.home.append(q)
+                else:
+                    self.home[k] = q
 
 
 class _Houses:
@@ -867,9 +926,9 @@ class Stage:
             for k, (t, _, _) in enumerate(name.places if name else ()):
                 d = self._apart(t, st.point)
                 if d <= SAME_M:
-                    pairs.append((round(d), -st.rank, -st.people, i, k, t))
+                    pairs.append((not st.rank, round(d), -st.rank, -st.people, i, k, t))
         taken = set()
-        for d, _, _, i, _, t in sorted(pairs, key=lambda p: p[:5]):
+        for _, d, _, _, i, _, t in sorted(pairs, key=lambda p: p[:6]):
             if t.node is None and i not in taken:
                 t.node = i
                 taken.add(i)
@@ -1193,7 +1252,8 @@ class Stage:
     def _place_called(self, name: str, point) -> Optional[_Town]:
         """The place of the disc of this name that no settlement is, near a point."""
         name = self.names.get(name)
-        near = [(self._apart(t, point), k, t) for k, (t, _, _) in enumerate(name.places if name else ()) if t.node is None]
+        near = [(self._apart(t, point), k, t) for k, (t, _, _) in enumerate(name.places if name else ())
+                if t.node is None or not self.atlas.settlements[t.node].rank]
         d, _, t = min(near, key=lambda n: n[:2], default=(math.inf, 0, None))
         return t if d <= VILLAGE_M else None
 
@@ -1208,6 +1268,8 @@ class Stage:
         middle = (sum(p[0] for p in points) // len(points), sum(p[1] for p in points) // len(points))
         zones, best = self.atlas.zones(middle), None
         for i, st in enumerate(self.atlas.settlements):
+            if not st.rank:                     # a quarter's streets are the town's
+                continue
             level = next((k for k, z in enumerate(zones) if z is not None and st.zones[k] == z), len(zones))
             if level < len(zones) or (abs(st.point[0] - middle[0]) < 8000 and abs(st.point[1] - middle[1]) < 8000):
                 d = distance_m(st.point, middle)

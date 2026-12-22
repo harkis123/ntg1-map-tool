@@ -1006,7 +1006,8 @@ def _entry(disc, report: dict, progress, taken, extracts: str, cut: Optional[str
             # countries (neighbours, shared indexes) carry both updates (Benelux: 10 or more)
             new = lit_for_tiles(Patched(lit, dict(blocks)) if blocks else lit, code, own, None, incoming, points=points,
                                 tell=say, settled=settled)
-            named = [(st.name, st.spot or st.point, st.rank, st.people) for st in settled[0].settlements] if settled else []
+            named = [(st.name, st.spot or st.point, st.rank, st.people) for st in settled[0].settlements
+                     if st.rank] if settled else []          # (the original's map has no names of quarters)
             return segments, named, new, own["entry"], incoming
 
         def told(done, at=at):
