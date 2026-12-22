@@ -645,7 +645,13 @@ road on a link of the disc still keeps the link's names; for the others:
    with a link within 300 m; else a new record of that name and place. The
    records are numbered with 15 bits in the links per name: 32,768 a tile
    (the most on the disc: 13,411).
-4. Records of one name whose roads meet are pieces of one street and name
+4. In Lithuania, where names compare word for word, a road on a link of the
+   disc gets the street OSM has there as well when the link's streets all
+   have another name (in `LT03`, `LT08` and `LT09` 2,982 of 28,042 links:
+   streets renamed since 2017, initials written out or not). Destination
+   entry has that street by its OSM name and keeps the disc's; so the tile
+   has both. Two names on a link are the disc's practice too.
+5. Records of one name whose roads meet are pieces of one street and name
    each other in the auxiliary table, as on the disc (3,767 of 3,777
    records in Lithuania); not where a street has a piece in another tile
    already, whose row would not name the new piece.

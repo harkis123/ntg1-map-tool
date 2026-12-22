@@ -110,6 +110,15 @@ class AssignTests(unittest.TestCase):
         names, added = self.assign({1: road(3000, 0, 3400, 0) + ("Liepų g.", [4]), 2: road(0, 0, 400, 0) + ("Ąžuolų g.", (4, 6))})
         self.assertEqual((names, added), ({1: [4], 2: [4, 6]}, []))
 
+    def test_a_street_renamed_since_has_both_names(self):
+        roads = {1: road(0, 0, 200, 0) + ("Klevų g.", [4]), 2: road(200, 0, 400, 0) + ("Liepų gatvė", [4]),
+                 3: road(400, 0, 500, 0) + ("Klevų gatvė", []), 4: road(3000, 0, 3400, 0) + (None, [5])}
+        self.assertEqual(self.assign(roads), ({1: [4], 2: [4], 3: [7], 4: [5]}, [NameRecord("KLEVU GATVE", 3, False, None, None, VILLAGE_A)]))
+        with style_for("LT"):
+            names, added = records(self.r.records[4:], [(a, b, [i]) for i, ls in self.r.links.items() for a, b in ls]).assign(roads, renamed=True)
+        self.assertEqual(names, {1: [4, 7], 2: [4], 3: [7], 4: [5]})
+        self.assertEqual([(r.text, r.parent) for r in added], [("KLEVU GATVE", VILLAGE_A)])
+
     def test_the_centre_of_a_place_is_no_street(self):
         """V19 has a place's own name (class 10) on one link: its street is still to be told."""
         names, added = self.assign({1: road(3400, 0, 3500, 0) + ("Liepų g.", [6])})

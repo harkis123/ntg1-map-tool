@@ -55,6 +55,7 @@ _TABLES = {"sr": _TABLE, "mk": {**_TABLE, **{ord(k): v for k, v in _MACEDONIAN.i
 # country code -> style; every other country: "sr". "lt" romanizes like it and has rules
 # of its own for street names (``lithuanian``)
 STYLE_OF = {"MK": "mk", "LT": "lt"}
+EXACT = {"lt"}                          # styles whose names compare word for word (``model_osm.normalize_name``)
 _STYLE = ["sr"]
 
 

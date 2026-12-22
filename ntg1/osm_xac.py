@@ -1091,12 +1091,14 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     ze = disc.read(m1.offset + ze_sec.offset, ze_sec.size) if named_tile else None
     if not named_tile:
         report["names_no_section"] = True
-    # a road on an old link keeps that link's names; the others with a name get the record
-    # of their street: one the disc has for that name there, or a new one with the place
-    # and the catalog row of the streets around (``street_records``). The new ones are
-    # numbered after the old ones here and sorted in at the end; every name's trailer is
-    # written again once the links have their blocks, below
+    # a road on an old link keeps that link's names (and has its own street's besides,
+    # ``assign``'s ``renamed``); the others with a name get the record of their street: one
+    # the disc has for that name there, or a new one with the place and the catalog row of
+    # the streets around (``street_records``). The new ones are numbered after the old ones
+    # here and sorted in at the end; every name's trailer is written again once the links
+    # have their blocks, below
     from . import name_order, street_records
+    from .latin import EXACT, current_style
     from .street_names import disc_text
     roads = {lid: (pts[l.a], pts[l.b]) for lid, l in nt.tile.links.items()}
     if named_tile:
@@ -1107,7 +1109,8 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         streets = street_records.Records(old_recs, name_order.catalog(ze[20:]), [
             (xy(e.from_), xy(e.to), e.nameIDs) for e in old.edges if e.nameIDs], normalize_name, disc_text)
         link_names, additions = streets.assign({
-            lid: roads[lid] + ((i["tags"] or {}).get("name"), i["names"]) for lid, i in nt.link_info.items()})
+            lid: roads[lid] + ((i["tags"] or {}).get("name"), i["names"]) for lid, i in nt.link_info.items()},
+            renamed=current_style() in EXACT)
         report["streets_given"] = dict(streets.counts)
     else:
         mmi, old_recs, link_names, additions = None, [], {lid: [] for lid in nt.link_info}, []
@@ -1934,7 +1937,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 12          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run
-LAYOUT_VERSION = 11         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings
+LAYOUT_VERSION = 12         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

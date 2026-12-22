@@ -9,8 +9,10 @@ Luxembourg). A name on a link is a street (class 11) or, on one link each, the c
 place (class 10); the places (8 a town, 9 a village or district of one, below 8 the areas
 above) have no links.
 
-A road on a link of the disc keeps that link's records. ``Records.assign`` finds the record
-of the other roads that have a name:
+A road on a link of the disc keeps that link's records, and in a country whose names compare
+word for word (Lithuania) gets that of its own street besides, when the disc's are of
+another name (``renamed``). ``Records.assign`` finds the record of the other roads that have
+a name:
 
 1. **Street.** Roads of one text within ``JOIN_M`` of each other are one street, as in
    destination entry (``lit_update``). 90 % of V19's records have no wider gap between
@@ -214,15 +216,21 @@ class Records:
                         best = (off, i)
         return best and best[1]
 
-    def assign(self, roads: dict) -> tuple:
+    def assign(self, roads: dict, renamed: bool = False) -> tuple:
         """({road: [name IDs]}, [the new records]). ``roads``: {road: (a, b, the name OSM has
         for it or None, the name IDs of the disc's link under it)}. The new records follow
-        the old ones in the numbering, by text and place."""
+        the old ones in the numbering, by text and place. ``renamed``: a road whose streets
+        on the disc all have another name gets the street of its name as well: it was
+        renamed (``LVOVO GATVE``, now "Lvivo gatvė"), is spelled in another way (``S. BATORO
+        GATVE``, "Stepono Batoro gatvė"), or lies on the disc's link of the street next to
+        it. Destination entry has the street by its name in OSM, so the tile must; the disc's
+        name stays, because destination entry keeps that too."""
         from .street_names import writable
         names = {road: list(had) for road, (_, _, _, had) in roads.items()}
         spelled, wanted = {}, collections.defaultdict(list)
         for road, (a, b, name, had) in roads.items():
-            if name and not any(self.is_street(i) for i in had):
+            on_disc = {self.key(self.records[i].text) for i in had if self.is_street(i)} if name else ()
+            if name and (not on_disc or renamed and self.key(name) not in on_disc):
                 if name not in spelled:
                     spelled[name] = self.text(name)
                 wanted[spelled[name]].append(road)
