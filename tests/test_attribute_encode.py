@@ -192,6 +192,38 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((word >> 5) & 7, 4)                # and its speed (category 5)
         self.assertEqual(word & 0x03000000, 0x02000000)     # template bit 25
 
+    def test_a_few_links_with_pair_words_do_not_speak_for_all(self):
+        lane = {"highway": "unclassified", "surface": "gravel"}
+        few = [(link(unpaved=True), lane, 0x410110C4, (0x8000, 0x2000))] * 4        # roads of a rest area
+        rows = few + [(link(unpaved=True), lane, 0x010110C4, ())] * 9
+        self.assertEqual(ae.encode(link(unpaved=True), lane, ae.Templates.learn(rows))[1], (0x2, 0))
+        self.assertEqual(ae.encode(link(unpaved=True), lane, ae.Templates.learn(few))[1], (0x2, 0x2000))
+        self.assertEqual(ae.encode(link(), {"highway": "unclassified"}, ae.Templates.learn(rows))[1], ())
+
+    def test_kind_of_road(self):
+        kind = lambda w: (w >> 10 & 7, w >> 13 & 1, w >> 16 & 3)         # with bits 16 and 17
+        mw, trunk = {"highway": "motorway", "oneway": "yes"}, {"highway": "trunk", "oneway": "yes"}
+        one = link(direction="forward", controlled_access=True, dual_carriageway=True)
+        self.assertEqual(kind(ae.encode(one, mw)[0]), (0, 1, 1))
+        self.assertEqual(kind(ae.encode(link(direction="backward"), trunk)[0]), (1, 1, 2))
+        self.assertEqual(kind(ae.encode(link(direction="forward"), dict(trunk, lanes="1"))[0]), (3, 1, 0))
+        self.assertEqual(kind(ae.encode(link(direction="forward", controlled_access=True), dict(trunk, motorroad="yes"))[0]), (1, 1, 2))
+        for tags in ({"highway": "trunk"}, {"highway": "secondary", "oneway": "yes"}):
+            self.assertEqual(kind(ae.encode(link(direction="forward" if "oneway" in tags else "both"), tags)[0])[:2], (4, 0))
+        self.assertEqual(kind(ae.encode(link(controlled_access=True), {"highway": "trunk", "motorroad": "yes"})[0])[:2], (4, 0))
+        slip = link(direction="forward", controlled_access=True, ramp=True)
+        self.assertEqual(kind(ae.encode(slip, {"highway": "motorway_link"})[0])[:2], (5, 0))
+        ring = dict(trunk, junction="roundabout")
+        self.assertEqual(kind(ae.encode(link(direction="forward", roundabout=True), ring)[0])[:2], (4, 0))
+        # inherited: a road widened to a motorway, a motorway that is none any more, a road that got a second carriageway
+        self.assertEqual(kind(ae.inherit(0x200110A2, (), one, mw)), (0, 1, 1))
+        self.assertEqual(kind(ae.inherit(0x60096028, (0, 0x80), link(direction="forward"), trunk)), (1, 1, 2))
+        self.assertEqual(kind(ae.inherit(0x60096028, (0, 0x80), one, mw)), (0, 1, 1))
+        self.assertEqual(kind(ae.inherit(0x200110A2, (), link(direction="forward"), trunk)), (1, 1, 2))
+        self.assertEqual(kind(ae.inherit(0x200010AA, (), link(direction="forward"), trunk)), (4, 0, 0))     # one-way before as well
+        self.assertEqual(ae.inherit(0x60096028, (0, 0x80), link(direction="forward"), {}), 0x60096028)      # OSM says nothing
+        self.assertEqual(ae.inherit(0x4200556A, (0, 0x80), link(direction="forward"), {"highway": "motorway_link"}) & 0x3FFF, 0x4200556A & 0x3FFF)
+
     def test_templates_do_not_learn_a_main_road_from_a_link_far_below_it(self):
         # the only motorway of the tile was opened after 2017: the disc links under it are
         # the building site's (class 6, slow); elsewhere a few pieces of a real motorway

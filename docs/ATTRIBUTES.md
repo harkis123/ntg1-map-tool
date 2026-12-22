@@ -53,9 +53,12 @@ high half is overridden by a payload word; bit 15: the low half).
 | 31, 28, 27, 26, 23–20, 18, 15, 14 | always 0 in the expanded word of Luxembourg (31 and 15 are the override flags) | all 86,703 links |
 | 26 | open (7–17 % of the links in the countries of Western Europe, always 0 at levels 2–4) | |
 
-Kind of road in bits 12–10, at level 1: 4 any road, 5 slip road, 0 motorway,
-1 and 3 other road with separate carriageways, 2 road without crossings and with
-one carriageway. A link of levels 2–4 has 2 where its pieces have 4 or 2, 1
+Kind of road in bits 12–10, at level 1 (107,341 links of five Lithuanian tiles
+against OSM): 0 motorway (with bits 13 and 16; 99 % OSM's `motorway`), 1 one
+carriageway of a road with several lanes each way (always with bits 13 and 17,
+never 16), 3 the same with one lane (bit 13), 2 road with several lanes and no
+divider, 5 slip road, 6 parking places and yards (class 5, bit 5 of pair word 1),
+4 any other road. Bit 13 of pair word 1 is on the roads of rest areas. A link of levels 2–4 has 2 where its pieces have 4 or 2, 1
 where they have 1 or 3, and 5 and 0 as they are; the whole rule for such a word
 is `higher_levels.level_link` (20,128 of 20,139 links of 27 tiles bit for bit).
 

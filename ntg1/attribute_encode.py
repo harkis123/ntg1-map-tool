@@ -161,8 +161,10 @@ class Templates:
             rest = word & ~SET_BY_FIELDS
             words[k][rest] += 1
             by_class[word & 7][rest] += 1
-            if pair:
-                pairs[k][tuple(w & 0x7FFF for w in pair)] += 1
+            # a link without pair words counts as well: else the few that have them speak for
+            # all (in Lithuania 25,000 new unpaved roads were marked as roads of rest areas,
+            # bit 13 of word 1, and 17,000 tracks as pedestrian, bit 2 of word 0)
+            pairs[k][tuple(w & 0x7FFF for w in pair) if pair else (0, 0)] += 1
         t = Templates()
         top = lambda d: {k: c.most_common(1)[0][0] for k, c in d.items()}
         t.classes, t.speeds, t.words, t.pairs, t.by_class = map(top, (classes, speeds, words, pairs, by_class))
@@ -196,7 +198,7 @@ def encode(link, tags: dict, templates: Optional[Templates] = None, lst: tuple =
             import copy
             link = copy.copy(link)
             link.speed_category = speed
-    word = field_bits(link, tags, k[0]) | (rest & ~SET_BY_FIELDS)
+    word = road_kind(field_bits(link, tags, k[0]) | (rest & ~SET_BY_FIELDS), link, tags, one_way=True)
     pair = pair_words(link, templates.pairs.get(k) if templates else None)
     if pair:
         word |= 0x40000000
@@ -830,10 +832,33 @@ def ramp_classes(pieces: dict) -> dict:
     return out
 
 
+def road_kind(word: int, link, tags: dict, one_way: bool = False) -> int:
+    """``word`` with the kind of road OSM states (bits 12-10, with 13, 16 and 17:
+    docs/ATTRIBUTES.md). A motorway is one (bits 12-10 are 0, what the unit's route option
+    tests), and what is no motorway any more is another road with separate carriageways, or
+    any other road; a new slip road of a motorway is a slip road (the disc has no 1 without
+    bit 13). With ``one_way`` (a new road, or one that was two-way on the disc) a one-way
+    trunk or primary road is a carriageway of such a road: on V19 (Lithuania) four of five are."""
+    highway, kind = (tags or {}).get("highway", ""), word >> 10 & 7
+    if highway == "motorway":
+        return word & ~0x1C00 | 0x12000
+    if highway.endswith("_link"):
+        return word | 0x1000 if kind == 1 and not word & 0x2000 else word
+    if kind == 0:
+        if word & 0x2000:
+            return word & ~0x10000 | 0x20400
+        word |= 0x1000
+    if one_way and kind in (0, 4) and highway in ("trunk", "primary") and link.direction in ("forward", "backward") \
+            and not link.roundabout:
+        return word & ~0x11C00 | 0x2000 | (0xC00 if _lanes(tags) == 1 else 0x20400)
+    return word
+
+
 def inherit(word: int, pair: tuple, link, tags: dict) -> int:
     """A disc word with what OSM states explicitly: direction when ``oneway`` (or a
-    roundabout / motorway) is tagged, speed when ``maxspeed`` is tagged."""
-    tags = tags or {}
+    roundabout / motorway) is tagged, speed when ``maxspeed`` is tagged, motorway or not
+    (``road_kind``)."""
+    tags, two_way = tags or {}, not word & 0x18
     explicit_dir = "oneway" in tags or tags.get("junction") in ("roundabout", "circular") or \
         tags.get("highway") in ("motorway", "motorway_link")
     if explicit_dir and link.direction != "closed" and word & 0x18 != 0x18:
@@ -841,7 +866,7 @@ def inherit(word: int, pair: tuple, link, tags: dict) -> int:
         word = (word & ~0x10000) | (0x10000 if link.direction == "both" or link.dual_carriageway else 0)
     if _kmh(tags) is not None:
         word = (word & ~0xE0) | ((max(1, min(8, link.speed_category)) - 1) << 5)
-    return word
+    return road_kind(word, link, tags, two_way and bool(word & 0x18)) if "highway" in tags else word
 
 
 # -- matching new road pieces to disc links (for ``inherit``) ---------------------------
