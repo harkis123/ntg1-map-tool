@@ -2232,7 +2232,7 @@ def enter(lit, first: int, last: int, settled: tuple, incoming: dict, roads: tup
     sizes = [size for _, size in base.blocks()][first:last + 1]
     cap = limit - 2 * MARGIN - 1000
     need = sum(sizes) + 115 * len(atlas.settlements) + 40 * len(homes.points) // 25
-    extra = max(0, -(-need // cap) + 2 - len(sizes))
+    extra = max(0, -(-need // cap) + 8 - len(sizes))        # what stays empty is cut off at the end (``trim``)
     out = dict(blocks or {})
     if last == block_count(base) - 1:           # it is at the end of the file: more empty blocks follow
         tail, schema = base.decode_block(last), lit.schema()
