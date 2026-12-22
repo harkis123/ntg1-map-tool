@@ -205,6 +205,19 @@ class HouseTests(unittest.TestCase):
         lived = houses("Klevų g.", self.ONE, 5) + houses("Klevų gatvė", self.TWO, 5, 7)     # the one with more houses keeps the place
         self.assertEqual(self.places_of(self.ROADS, lived), ({1: [VILLAGE_A], 2: [TOWN]}, {"new": 1, "around": 1}))
 
+    def test_the_parts_of_one_street_of_a_town_are_one_record(self):
+        """ALPHA's KLEVU GATVE in two parts, one beside a street of BETA: the houses of both name ALPHA."""
+        roads = {1: road(0, 60, 400, 60) + ("Klevų g.", []), 2: road(3000, 60, 3400, 60) + ("Klevų g.", [])}
+        west = lambda *n, town="Alfa": houses("Klevų g.", at(200, 80), *n, town=town)
+        east = lambda *n, town="Alfa": houses("Klevų g.", at(3200, 80), *n, town=town)
+        # "Alfa" is a village the disc does not have: without the houses each part has the place beside it
+        self.assertEqual(self.places_of(roads, west(1, 3) + east(5)), ({1: [VILLAGE_A], 2: [VILLAGE_A]}, {"parts": 1, "new": 1}))
+        self.assertEqual(self.places_of(roads, west(1) + east(3, 5)), ({1: [VILLAGE_B], 2: [VILLAGE_B]}, {"parts": 1, "new": 1}))
+        for lived in (west(1, 3) + east(3), west(1, 3) + east(5, town="Beta"), west(1, 3) + east(5, town=None), []):
+            self.assertEqual(self.places_of(roads, lived), ({1: [VILLAGE_A], 2: [VILLAGE_B]}, {"new": 2}))
+        with mock.patch.object(sr, "AROUND_M", 2900.0):                 # too far apart to be one
+            self.assertEqual(self.places_of(roads, west(1, 3) + east(5))[1], {"new": 2})
+
     def test_a_number_twice_on_one_street_is_one_street(self):
         """5 and 5A, or a house and its entrance; and a road of the same street 250 m on."""
         roads = {1: self.ROADS[1], 2: road(1350, 0, 1450, 0) + ("Klevų g.", [])}

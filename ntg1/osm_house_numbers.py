@@ -55,10 +55,15 @@ GAP = 20
 TWO_NUMBERS = ("CZ", "SK")             # countries whose "1234/5" is conscription/orientation
 
 
+class Lettered(int):
+    """The number of a house that has more than a number (12A, 12-1): the disc stores no
+    letters, so 12 it is, but where the street has a plain 12 as well that house decides."""
+
+
 def house_numbers(tags: dict) -> list:
     """The numbers an address is found by on its street: the leading digits of each part
-    of ``addr:housenumber`` (``;`` or ``,`` between parts), or of ``addr:streetnumber``,
-    the orientation number, when the address has one. A ``1234/5`` with a conscription
+    of ``addr:housenumber`` (``;`` or ``,`` between parts; ``Lettered`` with more behind them), or
+    of ``addr:streetnumber``, the orientation number, when the address has one. A ``1234/5`` with a conscription
     number or in a country that writes both numbers gives 5. Elsewhere a slash means
     something else (Poland: building/flat), so the leading number stays."""
     text = tags.get("addr:streetnumber")
@@ -70,7 +75,7 @@ def house_numbers(tags: dict) -> list:
     for part in re.split(r"[;,]", text):
         m = re.match(r"\s*(\d+)", part)
         if m and 0 < int(m.group(1)) < 1 << 31:
-            out.append(int(m.group(1)))
+            out.append((int if m.end() == len(part.rstrip()) else Lettered)(m.group(1)))
     return out
 
 
@@ -183,9 +188,9 @@ def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids
             unplaced += 1
             continue
         off, lid, side, nid = best
-        spot = nid, piece.get((nid, lid)) if piece else None, number
-        if spot not in best_of or off < best_of[spot][0]:
-            best_of[spot] = off, lid, side      # a number tagged twice (entrance and building)
+        spot, rank = (nid, piece.get((nid, lid)) if piece else None, int(number)), (isinstance(number, Lettered), off)
+        if spot not in best_of or rank < best_of[spot][0]:
+            best_of[spot] = rank, lid, side     # a number tagged twice (entrance and building), 5 and 5A
     found = defaultdict(lambda: {"L": set(), "R": set()})
     for (nid, _, number), (_, lid, side) in best_of.items():
         found[(nid, lid)][side].add(number)

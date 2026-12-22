@@ -389,6 +389,27 @@ class Records:
                 out[best[3], best[1]].append((number, spelled[town]))
         return out
 
+    def of_one_town(self, parts: list, roads: dict) -> list:
+        """``parts`` ([roads, houses [(number, town)], the town most of them name or None]) of one
+        name, those of one town put together that have no house number in common and lie
+        within ``AROUND_M`` of each other: destination entry has one street of a name in a
+        settlement, with all its numbers, and the unit looks for the number in the record
+        beside that street. The farms of a village without street names are such parts, and
+        a street that goes on behind a field. With each its first part, the one with most houses."""
+        out = []                        # [roads, houses, town, first part, numbers]
+        for street, houses, town in sorted(parts, key=lambda part: -len(part[1])):
+            (x, y), numbers = roads[street[0]][0], {n for n, _ in houses}
+            mx, my = _metres(y)
+            for other in out if town else ():
+                if other[2] == town and not numbers & other[4] and any(
+                        math.hypot((roads[road][0][0] - x) * mx, (roads[road][0][1] - y) * my) <= AROUND_M for road in other[0]):
+                    other[0], other[1], other[4] = other[0] + street, other[1] + houses, other[4] | numbers
+                    self.counts["parts"] += 1
+                    break
+            else:
+                out.append([street, houses, town, street, numbers])
+        return [part[:4] for part in out]
+
     def streets(self, wanted: dict, roads: dict, homes: dict, towns: dict) -> list:
         """The ``_Street``s of the roads that get a record (``wanted``: {text: [road]}), each
         with its place: the disc's for the town that most of its houses name (``homes``,
@@ -398,14 +419,17 @@ class Records:
         out = []
         for text in sorted(wanted):
             word = self.word(roads[wanted[text][0]][2])
+            parts = []
             for street in pieces({road: roads[road][:2] for road in wanted[text]}):
-                lines = [roads[road][:2] for road in street]
                 lived = [house for road in street for house in homes.get((word, road), ())]
-                place, told = self.place(lines), None
                 votes = collections.Counter(town for _, town in lived if town)
-                if votes:
-                    places = towns.get(min(votes, key=lambda t: (-votes[t], t)), ())
-                    told = place if place[0] in places else self.nearest_place(lines, places, AROUND_M)
+                parts.append((street, lived, min(votes, key=lambda t: (-votes[t], t)) if votes else None))
+            for street, lived, town, first in self.of_one_town(parts, roads):
+                lines, most = [roads[road][:2] for road in street], [roads[road][:2] for road in first]
+                place, told = self.place(most), None
+                if town:
+                    places = towns.get(town, ())
+                    told = place if place[0] in places else self.nearest_place(most, places, AROUND_M)
                 out.append(_Street(text, street, lines, *(told or place), told is not None, len(lived), {n for n, _ in lived}))
         return sorted(out, key=lambda st: (not st.told, -st.houses))
 

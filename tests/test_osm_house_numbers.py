@@ -38,6 +38,8 @@ class AddressTests(unittest.TestCase):
         # a number only in the conscription register: that is the one on the house
         self.assertEqual(ohn.house_numbers({"addr:housenumber": "417", "addr:conscriptionnumber": "417"}), [417])
         self.assertEqual(ohn.house_numbers({"addr:housenumber": "ev.12"}), [])
+        kinds = [type(n) for n in ohn.house_numbers({"addr:housenumber": "12a; 14 ,16-1,18"})]
+        self.assertEqual(kinds, [ohn.Lettered, int, ohn.Lettered, int])
 
     def test_village_addresses(self):
         from types import SimpleNamespace as NS
@@ -93,6 +95,16 @@ class RuleTests(unittest.TestCase):
         found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: [7] if s == "X" else [])
         self.assertEqual(found, {(7, 1): {"L": {1}, "R": {2}}})
         self.assertEqual(unplaced, 1)
+
+    def test_a_plain_number_before_one_with_a_letter(self):
+        nodes, links = {"a": (0, 0), "b": (1000, 0), "c": (2000, 0)}, {1: ("a", "b"), 2: ("b", "c")}
+        five, five_a = ((400, 60), "X", 5), ((1600, 10), "X", ohn.Lettered(5))      # the house 5A is nearer to its road
+        for houses in ([five, five_a], [five_a, five]):
+            found, _ = ohn.place(houses, nodes, links, {7: [1, 2]}, lambda s: [7])
+            self.assertEqual(found, {(7, 1): {"L": {5}, "R": set()}})
+        found, _ = ohn.place([five_a], nodes, links, {7: [1, 2]}, lambda s: [7])
+        self.assertEqual([type(n) for sides in found.values() for n in sides["L"]], [int])      # for the encoder
+        self.assertEqual(list(found), [(7, 2)])
 
     def test_place_as_far_as_destination_entry(self):
         from ntg1.lit_update import JOIN_M

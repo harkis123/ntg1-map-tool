@@ -712,6 +712,14 @@ Lithuania from OSM 2,724 streets had numbers without the bit and 940 the bit
 without numbers. They are written from the tile's content now; an old street
 keeps bit 23 and gets it when it meets a street it did not meet on the disc.
 
+**The parts of one street.** Roads of a name that lie farther than 300 m
+apart are parts of one street, up to 6 km from each other, when their houses
+name one town and have no number in common (`Records.of_one_town`): the farms
+of a village without street names, a street that goes on behind a field.
+Destination entry has one street of a name in a settlement, with all its
+numbers, and the unit looks for the number in the record beside that street;
+in Lithuania 14,000 addresses had it in the record of another part.
+
 **House numbers from OSM** (`ntg1/osm_house_numbers.py`). A record per
 street holds groups: a flags byte (low nibble the left side, high
 nibble the right, of the link's stored direction), the numbers, and a chain
@@ -723,7 +731,8 @@ within 300 m (80 m until Dec 22; destination entry takes them as far, and
 the disc has them as far: one number in nine is for a house more than 80 m
 from its link), on its left or right; a record with streets in two places has
 the numbers of both. Of the links of the street within 25 m of the nearest,
-the one whose middle is nearest to the house takes the number, because the
+the one whose middle is nearest to the house takes the number (of the houses 5
+and 5A the plain 5 decides), because the
 unit shows a house at the middle of the first link of the first group that
 has its number ([archive/REA-HOUSE-POSITION.md](archive/REA-HOUSE-POSITION.md)).
 For the same reason the groups from OSM come first in a record and the
