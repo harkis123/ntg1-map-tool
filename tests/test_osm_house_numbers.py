@@ -198,6 +198,31 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(entries(new) - entries(sec), 2)
         self.assertEqual(ohn.renew(sec, {}, None), (sec, 0))
 
+    def test_a_link_of_several_streets_has_no_more_groups_than_the_disc(self):
+        """Houses at the middle of a long link are numbers alone; with those of a third street there they are 18
+        groups on one link. The disc has 14 at most."""
+        groups = lambda s: {i: [(g.left.numbers(), g.chain) for g in gs] for i, gs in HouseNumberDecoder.decode(
+            s, Section("HAUSNUMMERN", 0, len(s), 5, 0))["streets"].items() if gs}
+        six = set(range(1, 13, 2))
+        item = lambda ref: (six, set(), ref, {n: 0.5 for n in six}, 300.0)
+        sec = _section([b""] * 4, 0)
+        new, _ = ohn.renew(sec, {0: [item((0, 8)), item((0, 16))], 1: [item((0, 8)), item((0, 16))]}, lambda nid, chain: set())
+        self.assertEqual([len(g) for g in groups(new).values()], [12, 12])          # 12 on each link: as they were
+        new, _ = ohn.renew(sec, {0: [item((0, 8)), item((0, 16))], 1: [item((0, 8)), item((0, 16))], 2: [item((0, 16))]},
+                           lambda nid, chain: set())
+        got = groups(new)
+        self.assertEqual({nid: [len(n) for n, chain in g if chain == [(0, 8)]] for nid, g in got.items()}, {0: [1] * 6, 1: [1] * 6, 2: []})
+        self.assertEqual({nid: [n for n, chain in g if chain == [(0, 16)]] for nid, g in got.items()}, {nid: [sorted(six)] for nid in range(3)})
+
+    def test_a_crowded_link_gives_up_the_groups_of_the_disc_last(self):
+        old = bytes([0x01, 99, 0x40, 0x10, 0x00])               # number 99 of the disc on the link (0, 16)
+        chains = lambda s: [g.left.numbers() for gs in HouseNumberDecoder.decode(
+            s, Section("HAUSNUMMERN", 0, len(s), 5, 0))["streets"].values() for g in gs]
+        for streets, stays in ((13, True), (14, False)):
+            sec = _section([old] + [b""] * streets, 1)
+            new, dropped = ohn.renew(sec, {nid: [({nid + 1}, set(), (0, 16))] for nid in range(streets)}, lambda nid, chain: set())
+            self.assertEqual(([99] in chains(new), dropped, len(chains(new))), (stays, int(not stays), 14))
+
     def test_swap_sides(self):
         from ntg1.xac_refs import swap_sides
         # 1-9 odd left, right derived 2-8 (0x97) -> right 9-1 odd, left 8-2 even

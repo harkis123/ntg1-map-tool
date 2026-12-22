@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from struct import pack_into, unpack_from
 from typing import Optional
 
@@ -298,7 +298,9 @@ def renew(section: bytes, streets: dict, known) -> tuple:
     ``streets`` {name ID: ``street_groups``'s items} written anew: these
     numbers first, then the groups the record had, but for those whose every number is in
     ``known(name ID, chain)``, the numbers the street now has where that chain runs.
-    Header +36 follows the number of sides."""
+    A link with more groups than ``MOST_GROUPS``, all its streets together (houses of three
+    streets without a road of their own along one track), gets ranges only, and if these are
+    still too many, no groups of the disc. Header +36 follows the number of sides."""
     from .core import Section
     from .housenumbers import HouseNumberDecoder
     from .xac_refs import join_groups, record_groups
@@ -308,23 +310,36 @@ def renew(section: bytes, streets: dict, known) -> tuple:
     bounds = [int.from_bytes(section[t_off + 3 * i:t_off + 3 * i + 3], "big") for i in range(count)]
     records = [section[p_off + bounds[i]:p_off + bounds[i + 1]] for i in range(count - 1)]
     have = HouseNumberDecoder.decode(section, Section("HAUSNUMMERN", 0, len(section), 5, 0))["streets"]
-    sides = dropped = 0
-    for nid, items in streets.items():
-        old, _ = record_groups(records[nid])
-        read = have.get(nid, [])
-        if len(read) != len(old):
-            raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old), len(read)))
+    old = {}
+    for nid in streets:
+        old[nid], _ = record_groups(records[nid])
+        if len(have.get(nid, [])) != len(old[nid]):
+            raise ValueError("House-number record %d reads as %d groups and as %d" % (nid, len(old[nid]), len(have.get(nid, []))))
+    others = Counter(ref for nid, groups in have.items() if nid not in streets for g in groups for ref in g.chain or ())
+
+    def record(nid, items, ranges, new_only) -> tuple:
         keep, more = [], set()
-        for group, g in zip(old, read):
+        for group, g in zip(old[nid], have.get(nid, [])):
             numbers = set().union(*(side.numbers() or () for side in (g.left, g.right)))
-            if numbers and numbers <= known(nid, group[1]):
-                dropped += 1
-            else:
+            if not (numbers and numbers <= known(nid, group[1]) or new_only.intersection(group[1])):
                 keep.append(group)
                 more |= numbers
-        new = street_groups(items, more) + keep
-        sides += _sides(new) - _sides(old)
-        records[nid] = join_groups(new)
+        items = [(left, right, ref, *(where[:1] if ref in ranges else where)) for left, right, ref, *where in items]
+        return street_groups(items, more) + keep, len(old[nid]) - len(keep)
+
+    ranges, new_only = set(), set()
+    new = {nid: record(nid, items, ranges, new_only) for nid, items in streets.items()}
+    for few in (ranges, new_only):
+        on = others + Counter(ref for groups, _ in new.values() for _, chain in groups for ref in chain)
+        full = {ref for ref, n in on.items() if n > MOST_GROUPS}
+        few |= full
+        for nid, (groups, _) in list(new.items()):
+            if any(full.intersection(chain) for _, chain in groups):
+                new[nid] = record(nid, streets[nid], ranges, new_only)
+    sides = sum(_sides(groups) - _sides(old[nid]) for nid, (groups, _) in new.items())
+    dropped = sum(n for _, n in new.values())
+    for nid, (groups, _) in new.items():
+        records[nid] = join_groups(groups)
     new_bounds = [0]
     for r in records:
         new_bounds.append(new_bounds[-1] + len(r))
