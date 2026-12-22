@@ -398,7 +398,10 @@ def group_selection(tiles: dict, tables, level: int, within: dict, joins=(), als
     joined at the border nodes they share at this level, and a link stays when a best route
     between two of the group's outer border nodes of the level uses it. With the whole
     group given this is the disc's rule; with a part of it the search still sees more than
-    one tile at a time. ``joins``: pairs ((tile, node), (tile, node)) that are one place
+    one tile at a time. A second search runs over the main roads alone (``CROSSING_LEVELS``)
+    between all the crossings of the level, those between two tiles of the group too: a
+    crossing the disc has at the level keeps a road there although no route across the
+    group needs it. ``joins``: pairs ((tile, node), (tile, node)) that are one place
     whatever their slots say: the new border nodes between two tiles of the group (a
     road that crosses where the disc has no border node; at level 2 only between the
     halves of a split tile, which is searched as the whole it was). ``also``: (tile,
@@ -446,11 +449,30 @@ def group_selection(tiles: dict, tables, level: int, within: dict, joins=(), als
     graph.border = {tn for group in at.values() if len(group) == 1 for tn in group
                     if tn in graph.at and tn not in inner}
     graph.border |= {tn for tn in map(tuple, also) if tn[0] in tiles and tn in graph.at and tn not in inner}
-    used = hl.transit_links(graph, tables, hl.ALL_LEVELS, (hl.is_tunnel,) if level < 4 else (), in_order=True)
+    avoid = (hl.is_tunnel,) if level < 4 else ()
+    used = hl.transit_links(graph, tables, hl.ALL_LEVELS, avoid, in_order=True)
+    linked = {(t, n) for t, i in links for n in (tiles[t].links[i].a, tiles[t].links[i].b)} if level > 2 else ()
+    crossings = _crossings(at, inner, linked)
+    if crossings:
+        graph.border |= crossings
+        used |= hl.transit_links(graph, tables, CROSSING_LEVELS, avoid, in_order=True)
     out = {t: set() for t in tiles}
     for t, i in used:
         out[t].add(i)
     return out
+
+
+# the class limits of ``group_selection``'s search between all the crossings of level 3 or 4.
+# V19's level 3 holds roads of class 0-2 nearly alone (Lithuania 5,102 of 5,173 km). With
+# this search the rule finds 92 % of it (85 % without) and 98 % of Czechia's level 4 (88 %)
+CROSSING_LEVELS = (2, 1, 0)
+
+
+def _crossings(at: dict, inner: set, linked) -> set:
+    """The places of ``at`` (place -> [(tile, node)]) that two tiles of the group share,
+    as ``group_selection`` names them: with a road on every side (``linked``: the nodes
+    with one), and not among its ``joins``, for whose roads the disc's slots say nothing."""
+    return {group[0] for group in at.values() if len(group) > 1 and not inner & set(group) and all(tn in linked for tn in group)}
 
 
 def _group_selection_packed(tiles: dict, tables, level: int, within: dict, at: dict, joined: dict, inner: set,
@@ -473,6 +495,7 @@ def _group_selection_packed(tiles: dict, tables, level: int, within: dict, at: d
         asked[t].add(n)
     net = hl.PackedGraph()
     named = {}                                      # name -> node, of the nodes above
+    linked = set()                                  # those of them with a link, (tile, node)
     for t, tile in tiles.items():
         names, may, nodes, links = names_of.get(t, {}), asked.get(t, ()), tile.nodes, tile.links
         local, number = {}, {}
@@ -498,10 +521,16 @@ def _group_selection_packed(tiles: dict, tables, level: int, within: dict, at: d
                 ends.append(k)
             number[i] = net.link(ends[0], ends[1], l.word, bool(l.pair and l.pair[0] & PAIR_TUNNEL))
         net.forbidden += [(local[n], number[f], number[g]) for n, f, g in tile.forbidden if f in number and g in number]
+        linked |= {(t, n) for n in may if n in local}
     border = [tn for group in at.values() if len(group) == 1 for tn in group if tn in named and tn not in inner]
     border += [tn for tn in also if tn[0] in tiles and tn in named and tn not in inner]
     net.border = {tn: named[tn] for tn in border}
     marks = hl.transit_marks(net, tables, hl.ALL_LEVELS, avoid_tunnels=level < 4)
+    crossings = _crossings(at, inner, linked) if level > 2 else ()
+    if crossings:
+        net.border.update((tn, named[tn]) for tn in crossings)
+        more = hl.transit_marks(net, tables, CROSSING_LEVELS, avoid_tunnels=level < 4)
+        marks = bytes(a | b for a, b in zip(marks, more))
     out, k = {}, 0
     for t in tiles:
         chosen = out[t] = set()
@@ -2954,7 +2983,7 @@ def build_group(disc, tiles: list, osm, include=None, simplify_m: Optional[float
             if classes:
                 stamp.append(["classes"] + sorted((t, sorted(c.items(), key=repr)) for t, c in classes.items()))
             stamp.append("new pairs and old pairs whose road changed are one place at levels 3 and 4")
-            stamp.append("no route over a forbidden turn")
+            stamp.append("no route over a forbidden turn, main roads keep the crossings of levels 3 and 4")
             if len(parts) > 1:
                 stamp.append(["by region"] + parts)     # one region: the key of the builds before
             if cache is not None:

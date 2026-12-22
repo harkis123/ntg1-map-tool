@@ -395,6 +395,36 @@ class RuleTests(unittest.TestCase):
         runs = ox.level_selection(a, tables, 3, {0, 1, 2}, group["A"])[1]
         self.assertEqual([[i for i, _ in run] for run in runs], [[0, 1]])       # one link from node 0 to node 2
 
+    def test_a_main_road_keeps_the_crossing_the_disc_has_at_the_level(self):
+        # A: outer border node 0 - 1, and from 1 two ways into B, over the crossing 2 and,
+        # longer, over the crossing 3; B: 2' - 5 and 3' - 7 - 5, 5 - 6 (outer). The best
+        # route from 0 to 6 needs only the first, but the disc has both crossings at level 3
+        # (a main road between two towns): a main road keeps its crossing, a lesser one or
+        # one that ends at the edge does not, nor a pair whose road is another now (a join
+        # without a route over it). At level 2 a tile's own border nodes decide.
+        from types import SimpleNamespace as NS
+        from ntg1 import osm_xac as ox
+        tail = [0, 1, 0x8002, 1, 0x8002, 1, 0x8002, 0, 0]          # slots at levels 1 to 3
+        tables = NS(primaryValues=[1.0] * 512, auxiliaryValues=[0.0] * 8)
+
+        def group(cls, beyond=True):
+            link = lambda a, b: NS(a=a, b=b, word=cls, pair=())
+            a = NS(nodes={0: (0, 0), 1: (1000, 0), 2: (2000, 0), 3: (2000, 3000)},
+                   links={0: link(0, 1), 1: link(1, 2), 2: link(1, 3)}, border={0: tail, 2: tail, 3: tail}, forbidden=set())
+            b = NS(nodes={2: (2000, 0), 3: (2000, 3000), 5: (3000, 0), 6: (4000, 0), 7: (3000, 3000)},
+                   links={0: link(2, 5), 1: link(5, 6), 3: link(7, 5)}, border={2: tail, 3: tail, 6: tail}, forbidden=set())
+            if beyond:
+                b.links[2] = link(3, 7)
+            return {"A": a, "B": b}, {"A": set(a.links), "B": set(b.links)}
+        best = {"A": {0, 1}, "B": {0, 1}}
+        for packed in (None, False):
+            choose = lambda tiles, within, level=3, joins=(): ox.group_selection(tiles, tables, level, within, joins, packed=packed)
+            self.assertEqual(choose(*group(2)), {"A": {0, 1, 2}, "B": {0, 1, 2, 3}})
+            self.assertEqual(choose(*group(3)), best)
+            self.assertEqual(choose(*group(2, beyond=False)), best)
+            self.assertEqual(choose(*group(2), joins=[(("A", 3), ("B", 3))]), best)
+            self.assertEqual(choose(*group(2), level=2), best)
+
     def test_a_new_border_pair_carries_the_levels_its_road_is_chosen_for(self):
         # A new road (a motorway opened since 2017) crosses from A to B where the disc has
         # no border node: a new pair 9 / 9', with a slot at level 1 only. The old crossing
