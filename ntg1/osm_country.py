@@ -717,7 +717,7 @@ STAGE_MODULES = ("osm_country", "lit", "lit_update", "lit_places", "lit_move", "
                  "lit_records",
                  "lit_build", "lit_street", "gdb", "gdb_country", "gdb_areas", "gdb_places", "gdb_writer", "gdb_generate",
                  "latin", "lithuanian", "street_names", "osm_house_numbers", "model_osm", "osm_pbf", "osm_cut",
-                 "osm_tile")
+                 "osm_tile", "street_records")
 
 
 def stage_key(replaced: dict, added: dict, report: dict, extracts: str, *more) -> str:

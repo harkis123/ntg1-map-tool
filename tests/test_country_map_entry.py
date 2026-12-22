@@ -75,6 +75,19 @@ class MapRuleTests(unittest.TestCase):
         self.assertEqual([l[1] for l in gc.layer_lines(segs, 2, 5)], ["W§N7"])     # no names, no local roads
         self.assertEqual(gc.layer_lines(segs, 2, 5)[0][0] & 0xFF, 1)
 
+    def test_a_label_ranks_by_its_own_street(self):
+        """Forty villages, each with its street of the name; one of them is long, in another it goes on after a gap."""
+        x0, y0 = 1720000, 6120000                               # 0.888 m to the east, 1.002 m to the north
+        at = lambda east, north: (x0 + round(east / 0.888), y0 + round(north / 1.002))
+        seg = lambda a, b, name="LIEPU GATVE", numbers=(): (a, b, 4, 0, 0, name, numbers, False, False, False)
+        segs = [seg(at(0, 5000 * k), at(200, 5000 * k)) for k in range(40)] + [seg(at(9000, 0), at(12000, 0))]
+        segs += [seg(at(450, 5000), at(650, 5000)), seg(at(0, 400), at(100, 400), None), seg(at(0, 800), at(40, 800), None, (("W", "141"),))]
+        for made in (segs, gc.Segments(segs)):
+            rank = {pts[0]: a >> 17 & 7 for a, _, pts, _ in gc.layer_lines(made, 0, 0)}
+            self.assertEqual([rank[at(0, 5000 * k)] for k in range(40)], [2, 3] + [2] * 38)
+            self.assertEqual([rank[p] for p in (at(9000, 0), at(450, 5000), at(0, 400), at(0, 800))], [7, 3, 0, 1])
+        self.assertEqual(list(gc.street_lengths([])), [])
+
     def test_a_main_road_looks_like_a_motorway_from_layer_4_up_only(self):
         # one road of two classes, a bridge between them, and a motorway of class 2
         way = lambda x, y, word, highway, pair=(): ((x, y), (x + 40000, y), word, pair, {"highway": highway, "ref": "A6"})

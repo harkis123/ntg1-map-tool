@@ -580,7 +580,9 @@ attribute word, pair words, OSM tags):
   routing tiles were built with them (`include`). The first image of
   `luxembourg-osm` had those roads on the map only; from v2 they are in
   the routing tiles, and only pedestrian streets are map-only.
-- **Label priority** from the total length of the lines with that label,
+- **Label priority** from the length of the street: the lines with that label that lie
+  within 300 m of each other (until Dec 22 all lines of the country with it, so that a
+  common name had priority 7 in every village; on V19 1 % of the local roads have it),
   capped at the highest value the original uses on the layer (5 on layer
   2, 4 on layers 3 and 4).
 

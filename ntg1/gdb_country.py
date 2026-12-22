@@ -925,6 +925,36 @@ class Lines:
         return len(self.flat) // 2
 
 
+def street_lengths(lines) -> array:
+    """For each of the lines ``layer_lines`` chains, the metres of the street it belongs to: of
+    the lines with its label that touch or come within ``JOIN_M`` of each other (0 without
+    a label). On V19 a label's priority follows the length of the one street: of Lithuania's
+    LIEPU GATVE, 330 streets in as many villages, 12 lines have priority 7. By the length
+    of all of them each had it, as 29 % of the lines of the country's local roads (V19: 1 %),
+    and the unit had thirty times the labels of first importance to place."""
+    from .lit_update import JOIN_M
+    from .street_records import pieces
+    texts, which, ends, metres = {None: 0}, array("i"), array("i"), array("d")
+    for _, _, _, name, numbers, pts, _ in lines:
+        text = label_text(name, list(numbers)) or None
+        which.append(texts.setdefault(text, len(texts)))
+        ends.extend((*pts[0], *pts[-1]))
+        metres.append(sum(distance_m(a, b) for a, b in zip(pts, pts[1:])) if text else 0.0)
+    out, k = array("d", metres), 0
+    order = sorted((i for i in range(len(which)) if which[i]), key=which.__getitem__)
+    while k < len(order):
+        stop = k + 1
+        while stop < len(order) and which[order[stop]] == which[order[k]]:
+            stop += 1
+        if stop - k > 1:
+            for street in pieces({i: ((ends[4 * i], ends[4 * i + 1]), (ends[4 * i + 2], ends[4 * i + 3])) for i in order[k:stop]}, JOIN_M):
+                total = sum(metres[i] for i in street)
+                for i in street:
+                    out[i] = total
+        k = stop
+    return out
+
+
 def layer_lines(segs, layer: int, shift: int):
     """The lines of one layer in native units: [(attribute, label or None, [points], extra)].
     Of ``Segments`` (a country's): the same lines as ``Lines``, chained in arrays."""
@@ -943,18 +973,14 @@ def layer_lines(segs, layer: int, shift: int):
         lines = chains(segs, with_direction=layer == 0)
         if layer > 0:
             lines = _without_loose_ends(lines, *loose)
-    length = defaultdict(float)
-    for cat, bits, sign, name, numbers, pts, extra in lines:
-        text = label_text(name, list(numbers))
-        if text:
-            length[text] += sum(distance_m(a, b) for a, b in zip(pts, pts[1:]))
+    length = street_lengths(lines)
     scale = max(1.0, (1 << shift) / 8.0)
     out = Lines() if packed else []
-    for cat, bits, sign, name, numbers, pts, extra in lines:
+    for i, (cat, bits, sign, name, numbers, pts, extra) in enumerate(lines):
         text = label_text(name, list(numbers))
         priority = 0
         if text:
-            priority = min(1 + sum(length[text] >= m * scale for m in LABEL_LENGTHS), PRIORITY_CAP.get(layer, 7))
+            priority = min(1 + sum(length[i] >= m * scale for m in LABEL_LENGTHS), PRIORITY_CAP.get(layer, 7))
         attribute = base_attribute(cat, bool(bits & 0x800), bool(bits & 0x1000)) | priority << 17 \
             | (FERRY | ROAD if bits & FERRY else 0)
         if layer == 0 and sign:
