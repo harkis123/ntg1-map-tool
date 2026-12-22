@@ -760,10 +760,94 @@ Checked (Dec 12–13, on the build Mac):
   every road gave way) and has 11,512. The map file grew by 10.6 MB; the
   map stage takes as long as before (27 min).
 
+**Settlements (Dec 22, `ntg1/gdb_places.py`).** The name of a town or a village is a
+point. On all 383,548 of layer 0 (and 522,072 of layers 1 to 6):
+
+- **The code tells the size**, by the names of the head unit's own style table
+  (`poi.centerCity1000` ... `poi.centerCity0`, `poi.centerStadtteil`) and the
+  towns that have it:
+
+  | Code | People | Points on layer 0 |
+  |---|---|---:|
+  | 0x43 | a million and more | 18 |
+  | 0x44 | from 500,000 | 44 |
+  | 0x45 | from 100,000 | 499 |
+  | 0x46 | from 20,000 | 3,860 |
+  | 0x47 | from 10,000 | 4,537 |
+  | 0x48 | from 5,000 | 7,749 |
+  | 0x49 | fewer, or not known | 366,841 |
+  | 0x4A | a quarter of a town | 0 |
+
+  A country's capital has 0x400 more (Vilnius 0x444, Vaduz 0x448). Nothing else
+  is in the element: the class is never set, the text is the name alone (35
+  characters at most) without the lines that POI labels have.
+- **They are the first of a tile's points**, in the order of their codes
+  (without the 0x400), and all other points follow. So it is in each of the
+  66,382 tiles that have a settlement. The head unit takes them as one run of
+  the tile's points, from the first with a code of 0x43 to 0x4A and as many as
+  there are (HU 21.090, `6A0A28`; read in the file, not seen on a unit).
+- **Where**: the centre that destination entry has for the place, on a road.
+  A layer above has the same point with the low bits cut off (all 4,774 of
+  Lithuania's on layers 1 to 4). Each is in one tile of a layer, the one it
+  lies in.
+- **Which layers**: 0 has all. A layer above has those of the one below, but
+  for a name that is too near to one that matters more: nearer than about 575
+  m on layer 1, 2.8 km on layer 2, 7.5 km on layer 3 and 15 km on layer 4, at
+  every latitude. Whether that one is on the layer itself does not matter: of the
+  names that leave layers 2 to 4, 98.7 to 99.9% have such a neighbour on the
+  layer below, 88 to 93% on the layer itself (5° to 27° E, 45° to 57° N). So the
+  overview layers are as full in every country (settlements in 1,000 km², in a
+  rectangle inside it):
+
+  | | Layer 0 | 1 | 2 | 3 | 4 |
+  |---|---:|---:|---:|---:|---:|
+  | Slovenia | 508 | 412 | 45 | 7.2 | 1.9 |
+  | Czechia | 213 | 206 | 48 | 6.9 | 2.1 |
+  | Germany | 161 | 155 | 45 | 6.8 | 2.1 |
+  | Poland | 136 | 133 | 43 | 7.1 | 2.0 |
+  | Estonia | 51 | 50 | 25 | 6.2 | 2.1 |
+  | Lithuania | 43 | 42 | 27 | 6.6 | 2.0 |
+  | Latvia | 12 | 12 | 10 | 5.4 | 2.2 |
+- **How many**: 158, 298, 696, 512 and 336 in a tile of layers 0 to 4 at most;
+  103 names in a window of 14 by 8 km on layer 1.
+
+V19's map names 2,533 settlements in Lithuania (726 of the names are not in its
+destination entry); OpenStreetMap has 20,925. `gdb_for_tiles(places=...)` adds
+the others where `lit_places` enters them, at the position destination entry
+gives them, with these rules: on layer 0 every settlement that has no name like
+its own within 2.5 km, on layers 1 and 2 those of them that no name of the
+layer and no larger new one is too near to. Layers 3 and up stay as they are.
+The names stand after the original's of their size, the larger places first. A
+tile with more settlements than the original's fullest is divided, as one that is
+too large is; in a too large one that cannot be divided the names give way before
+anything else. A name with a letter whose byte is a token of the cluster's
+dictionary cannot be written there and is left out (an F or an H on layer 2, where
+no name of the original has one).
+
+Lithuania with its roads from OSM (read back from the map file with another reader
+than the compiler's): every point of the original is still there, each new name
+is in one tile of its layer and among the settlements, everything else is as
+without the names (in the 27 tiles they divide otherwise, the length of every
+road by its class and label), and no tile changes that did not change before.
+Every settlement has its name on layer 0.
+
+| Layer | Settlements before | after | in 1,000 km² | Bytes | Fullest tile |
+|---|---:|---:|---:|---:|---:|
+| 0 | 2,533 | 20,677 | 317 | +300,000 | 1,398 elements |
+| 1 | 2,507 | 18,527 | 284 | +245,000 | 1,378 |
+| 2 | 1,676 | 2,755 | 42 | +15,000 | 1,076 |
+| 3 and 4 | 450, 141 | the same | 7, 2 | 0 | 1,197 |
+
+No name had to give way. 2,568 of the 20,925 settlements had theirs, 213 lie
+within 2.5 km of a larger place of the same name (V19 itself has only 371 pairs of
+one name within 3 km in all of Europe). A tile has 114, 292 and 551 settlements at
+most, a window of 14 by 8 km on layer 1 has 82. Not checked: anything on a unit,
+such as which names it draws where they do not all fit on the screen.
+
 Open: the route reference tables (above), the side records (a rebuilt
 road has none; the original has one on most main roads),
 the `0x100000` bit on some ramps, one line for a motorway from layer 1 up,
-areas, labels and POI points from OSM.
+areas and POI points from OSM, names of settlements outside Lithuania.
 
 ## LIT container and directories
 

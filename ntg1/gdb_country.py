@@ -38,6 +38,7 @@ from .gdb import (FORM_POINT, FORM_POLYGON, FORM_POLYLINE, NO_NAME, TILE_STRING_
 from . import gdb_areas
 from .gdb_generate import LABEL_LENGTHS, ROAD, clip_polyline, encode_label
 from .gdb_writer import CLUSTER_TILES, TileOver64K, encode_tile
+from .gdb_places import IN_A_TILE, is_settlement, new_names
 from .link_attributes import decode
 from .model import PEDESTRIAN, distance_m
 from .model_xac import functional_class
@@ -1003,17 +1004,18 @@ class _Content:
     """What a tile, or a piece of a divided one, holds, in its own local coordinates:
     ``polygons``, ``fill`` (new built-up areas), ``lines`` (not roads) and ``points`` as
     (element, points, whole); ``kept`` old roads as (attribute, element, points, whole);
-    ``new`` roads as (attribute, text, points, map only, length). ``whole``: the points
-    are all of the element's own, moved at most."""
-    __slots__ = ("polygons", "fill", "lines", "kept", "new", "points")
+    ``new`` roads as (attribute, text, points, map only, length); ``names`` of settlements
+    the original does not have (``gdb_places``) as (name, code, points), the places that
+    matter most first. ``whole``: the points are all of the element's own, moved at most."""
+    __slots__ = ("polygons", "fill", "lines", "kept", "new", "points", "names")
 
-    def __init__(self, polygons=(), fill=(), lines=(), kept=(), new=(), points=()):
+    def __init__(self, polygons=(), fill=(), lines=(), kept=(), new=(), points=(), names=()):
         self.polygons, self.fill, self.lines = list(polygons), list(fill), list(lines)
-        self.kept, self.new, self.points = list(kept), list(new), list(points)
+        self.kept, self.new, self.points, self.names = list(kept), list(new), list(points), list(names)
 
     def count(self) -> int:
         return (len(self.polygons) + len(self.fill) + len(self.lines) + len(self.kept) + len(self.new)
-                + len(self.points))
+                + len(self.points) + len(self.names))
 
 
 def _assemble(c: _Content, raw: list, dictionary: dict, bits: int) -> tuple:
@@ -1054,8 +1056,15 @@ def _assemble(c: _Content, raw: list, dictionary: dict, bits: int) -> tuple:
                 text = writable_label(text, dictionary)
             r = ref(encode_label(text, dictionary) if text else b"")
             out.append(Element(len(out), FORM_POLYLINE, 0xFFFF, 0, r, attribute, pts, 0))
-    for e, pts, _ in c.points:
-        out.append(Element(len(out), e.form, e.klass, 0, old_ref(e), e.attribute, pts, 0))
+    points = [(e.attribute, e, pts) for e, pts, _ in c.points]
+    if c.names:     # the settlements come first, by their codes: the new ones after the original's of their size
+        at = next((i for i, p in enumerate(points) if not is_settlement(p[0])), len(points))
+        points[:at] = sorted(points[:at] + [(code, name, pts) for name, code, pts in c.names], key=lambda p: p[0] & 0x3FF)
+    for code, e, pts in points:
+        if isinstance(e, str):
+            out.append(Element(len(out), FORM_POINT, 0xFFFF, 0, ref(encode_label(e, dictionary)), code, pts, 0))
+        else:
+            out.append(Element(len(out), e.form, e.klass, 0, old_ref(e), code, pts, 0))
     counts = Counter(e.attribute for e in out if e.form != FORM_POINT)
     table = [a for a, n in counts.most_common() if n >= 2][:0xFFFF]
     try:
@@ -1176,10 +1185,12 @@ def _cut(c: _Content, box: tuple, last_x: bool, last_y: bool) -> _Content:
         for part in _clip_line(pts, box, last_x, last_y):
             out.new.append((attribute, text, move(part), extra,
                             sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(part, part[1:]))))
-    for e, pts, whole in c.points:
+
+    def holds(pts: list) -> bool:
         x, y = pts[0][:2]
-        if x0 <= x and y0 <= y and (x < x1 or (last_x and x == x1)) and (y < y1 or (last_y and y == y1)):
-            out.points.append((e, move(pts), whole))
+        return x0 <= x and y0 <= y and (x < x1 or (last_x and x == x1)) and (y < y1 or (last_y and y == y1))
+    out.points = [(e, move(pts), whole) for e, pts, whole in c.points if holds(pts)]
+    out.names = [(name, code, move(pts)) for name, code, pts in c.names if holds(pts)]
     return out
 
 
@@ -1202,11 +1213,12 @@ def tile_bits(extent: int) -> int:
 
 
 def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: Area, stats: Optional[Counter] = None,
-                 land_use=None, room: Optional[Room] = None):
+                 land_use=None, room: Optional[Room] = None, names=()):
     """The tile with the area's old roads taken out and the new lines put in; with
     ``land_use`` (``gdb_areas.LandUseIndex``) also the built-up area that OSM adds to the
-    tile's own (``gdb_areas.tile_fill``). The tile's bytes, or, where the content needs
-    more than one tile and the cluster has ``room``, the tiles that take its place:
+    tile's own (``gdb_areas.tile_fill``), and with the ``names`` that lie in it, of the
+    cluster's new ones (``gdb_places.new_names``). The tile's bytes, or, where the content
+    needs more than one tile and the cluster has ``room``, the tiles that take its place:
     [(``TileEntry``, bytes)] (``gdb_writer.build_gdb``)."""
     stats = stats if stats is not None else Counter()
     L = gdb.layer(layer)
@@ -1259,16 +1271,32 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
                        [(e, e.points, True) for e in fill],
                        [(e, e.points, True) for e in others if e.form == FORM_POLYLINE],
                        kept, new,
-                       [(e, e.points, True) for e in others if e.form == FORM_POINT])
+                       [(e, e.points, True) for e in others if e.form == FORM_POINT],
+                       # on the grid point below and to the left, as the original's
+                       [(name, code, [((x - origin[0]) >> L.shift, (y - origin[1]) >> L.shift, 0)])
+                        for name, code, (x, y) in names if box[0] <= x < box[2] and box[1] <= y < box[3]])
 
     def over(data, count: int) -> bool:
         return len(data) > TILE_BYTES or count > TILE_ELEMENTS
 
+    def kept_in(c: _Content, count: int) -> None:
+        """Counts of a finished tile with ``count`` elements."""
+        stats["new"] += len(c.new)
+        if c.names:
+            stats["names"] += len(c.names)
+        stats["most_elements"] = max(stats["most_elements"], count)
+
     def shed(c: _Content, bits: int) -> bytes:
         """The content made to fit one tile."""
         data, count = _assemble(c, raw, dictionary, bits)
+        # the new names of settlements give way first, those of the places that matter least
+        while over(data, count) and c.names:
+            n = min(len(c.names), max(1, (len(data) - TILE_BYTES) // 20, count - TILE_ELEMENTS))
+            stats["names_left_out"] += n
+            del c.names[-n:]
+            data, count = _assemble(c, raw, dictionary, bits)
         # a tile holds no more than the original's largest: new built-up fill gives way
-        # first, simplified again (coarser outlines), then left out, the smallest
+        # next, simplified again (coarser outlines), then left out, the smallest
         # pieces first
         for tol in gdb_areas.COARSER:
             if not (over(data, count) and c.fill):
@@ -1309,8 +1337,7 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
         if over(data, count) or isinstance(data, Oversize):
             raise GdbError("layer %d tile %08x: %d bytes and %d elements, more than a tile holds (%d, %d)"
                            % (layer, entry.key, len(data), count, TILE_BYTES, TILE_ELEMENTS))
-        stats["new"] += len(c.new)
-        stats["most_elements"] = max(stats["most_elements"], count)
+        kept_in(c, count)
         return data
 
     def fit(c: _Content, dx: int, dy: int, pot_x: int, pot_y: int, bits: int) -> list:
@@ -1322,11 +1349,11 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
         divisible = room is not None and room.tiles >= 1 and (pot_x if across else pot_y) > 0 \
             and pot_x - pot_y in (0, 1)
         count = c.count()
-        if not (divisible and count > TILE_ELEMENTS):
+        crowded = c.names and len(c.names) + sum(is_settlement(e.attribute) for e, _, _ in c.points) > IN_A_TILE.get(layer, count)
+        if not (divisible and (count > TILE_ELEMENTS or crowded)):
             data, count = _assemble(c, raw, dictionary, bits)
             if not over(data, count):
-                stats["new"] += len(c.new)
-                stats["most_elements"] = max(stats["most_elements"], count)
+                kept_in(c, count)
                 return [(dx, dy, pot_x, pot_y, bits, data)]
         if not divisible:
             if room is not None:
@@ -1370,7 +1397,8 @@ _MOST = ("largest", "most_elements")       # counts that are the largest of the 
 
 
 def rebuild_area(gdb, segs: list, area: Area, box, layers=(0, 1, 2, 3, 4), report: Optional[dict] = None,
-                 progress=None, land_use=None, divide: bool = True, workers: int = 1, part=None) -> dict:
+                 progress=None, land_use=None, divide: bool = True, workers: int = 1, part=None,
+                 names: Optional[dict] = None) -> dict:
     """Replacement tiles (``gdb_writer.build_gdb``'s ``replace``) for every tile of the
     layers that touches ``box`` (native: min x, min y, max x, max y) and changes.
     ``segs``: ``segments(...)`` of the built roads, with ``left_out_segments`` if wanted;
@@ -1379,7 +1407,8 @@ def rebuild_area(gdb, segs: list, area: Area, box, layers=(0, 1, 2, 3, 4), repor
     cluster has room for them (a list of tiles in the result), before any road is left
     out. ``workers`` > 1: a layer's clusters in that many forked processes
     (``memory.run_forked``), with the same result as one after another; ``part(share)``
-    is called with the share of a layer that some more clusters were."""
+    is called with the share of a layer that some more clusters were. ``names``: the names
+    of settlements to add (``gdb_places.new_names``)."""
     out = {}
     report = report if report is not None else {}
     for layer in layers:
@@ -1389,6 +1418,7 @@ def rebuild_area(gdb, segs: list, area: Area, box, layers=(0, 1, 2, 3, 4), repor
         stats = Counter(lines=len(lines),
                         points=lines.points() if isinstance(lines, Lines) else sum(len(l[2]) for l in lines))
         clusters = list(gdb.clusters_in(L, *box))
+        named = (names or {}).get(layer, {})
 
         def some(span) -> tuple:
             """({tile: new}, counts) of the clusters ``span`` of the layer."""
@@ -1401,7 +1431,7 @@ def rebuild_area(gdb, segs: list, area: Area, box, layers=(0, 1, 2, 3, 4), repor
                     if x1 < box[0] or x0 > box[2] or y1 < box[1] or y0 > box[3]:
                         continue
                     old = gdb.read(e.offset, e.size)
-                    new = rebuild_tile(gdb, layer, e, dictionary, index, area, count, land_use, room)
+                    new = rebuild_tile(gdb, layer, e, dictionary, index, area, count, land_use, room, named.get(ci, ()))
                     count["tiles"] += 1
                     sizes = [len(new)] if isinstance(new, bytes) else [len(data) for _, data in new]
                     count["largest"] = max(count["largest"], *sizes)
@@ -1460,13 +1490,14 @@ def report_area(report: dict) -> Area:
 
 
 def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left_out: Optional[list] = None,
-                  land_use=None, workers: int = 1, part=None) -> dict:
+                  land_use=None, workers: int = 1, part=None, places=None) -> dict:
     """Replacement map tiles for the area of the tiles of a ``build_group`` report
     (``osm``: the extract, for the roads the tiles leave out and the map draws:
     ``left_out_segments``; ``include``: the selection the tiles were built with;
     ``left_out``: those segments already found, from several extracts for example;
     ``land_use``: ``gdb_areas.land_use`` items or a ``LandUseIndex``, for built-up areas;
-    ``workers``, ``part``: ``rebuild_area``'s). ``report["map"]`` gets the counts per layer."""
+    ``workers``, ``part``: ``rebuild_area``'s; ``places``: the settlements whose names the map
+    is to have, ``gdb_places.choose``). ``report["map"]`` gets the counts per layer."""
     sides = dict(report["sides"].items())
     area = report_area({"sides": sides})
     box = area_box(area)
@@ -1489,5 +1520,10 @@ def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left
     segs.extend(left_out or [])
     if land_use is not None and not isinstance(land_use, gdb_areas.LandUseIndex):
         land_use = gdb_areas.LandUseIndex(land_use)
+    names = None
+    if places:
+        names = new_names(gdb, places, box, stats.setdefault("names", {}), workers)
+        if progress:
+            progress("names of settlements: %s" % stats["names"])
     return rebuild_area(gdb, segs, area, box, report=stats, progress=progress, land_use=land_use,
-                        workers=workers, part=part)
+                        workers=workers, part=part, names=names)
