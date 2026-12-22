@@ -1305,8 +1305,9 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         from .housenumbers import HouseNumberDecoder
         piece = {(nid, lid): k for nid, lids in street_links.items() for k, street in enumerate(
             street_records.pieces({lid: roads[lid] for lid in lids})) for lid in street}
+        along, where = {}, collections.defaultdict(dict)        # where the houses are along their links
         placed, unplaced = ohn.place(houses, pts, {lid: (l.a, l.b) for lid, l in nt.tile.links.items()},
-                                     street_links, streets.ids, piece)
+                                     street_links, streets.ids, piece, along)
         have = HouseNumberDecoder.decode(new_hn, Section("HAUSNUMMERN", 0, len(new_hn), 5, 0))["streets"]
         lid_at = {ref: lid for lid, ref in link_of.items()}
 
@@ -1321,6 +1322,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
             slot = merged.setdefault((alias.get(nid, nid), lid), {"L": set(), "R": set()})
             slot["L"] |= sides_["L"]
             slot["R"] |= sides_["R"]
+            where[alias.get(nid, nid), lid].update(along[nid, lid])
         if moved:                       # the disc's numbers that OSM lacks, in the record the street has now
             was = HouseNumberDecoder.decode(hn, Section("HAUSNUMMERN", 0, len(hn), 5, 0))["streets"]
             known = collections.defaultdict(set)
@@ -1336,7 +1338,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         added = 0
         for (nid, lid), sides_ in merged.items():
             both = sides_["L"] | sides_["R"]
-            per_street[nid].append((sides_["L"], sides_["R"], link_of[lid]))
+            per_street[nid].append((sides_["L"], sides_["R"], link_of[lid], where.get((nid, lid)), distance_m(*roads[lid])))
             given[nid, piece.get((nid, lid))] |= both
             added += len(both - there(nid, lid))
 
@@ -2080,7 +2082,7 @@ def set_border_slots(member: bytes, changes: dict) -> bytes:
 
 CLIP_MARGIN = 0.1           # degrees around a tile's old roads: its part of the extract
 CACHE_VERSION = 14          # bump when what the per-tile phases of build_group compute changes; 8: templates not learned from links far below a main road, 9: nor from links matched to an address building's outline, 10: a loose piece joined by its ways in the order of their ids (the same in every run), 11: a group's search with a link of no length right from both ends, equal routes by the links' order, 12: a loose piece joined in the order a set of its nodes' ids has, as before 10, the same in every run, 13: motorways and carriageways as OSM has them, no pair words from a few links of a kind, 14: no open road takes the word of a closed link
-LAYOUT_VERSION = 23         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter, 22: a part of a record leaves it when another has its house numbers, 23: and does not come back with the disc's numbers
+LAYOUT_VERSION = 24         # bump when build() changes (the layouts kept in the cache); 3: Cyrillic names (latin.py), 4: V19 punctuation only, 5: old border pairs can gain a level, 6: their marks survive the second read of the slots, 7: a tail for an old node that has the slot without a node of its own, 8: the roads in a file of their own (KeptRoads), 9: Lithuanian street names (lithuanian.py), 10: a street's record by its place (street_records.py), 11: what a street's record says of its numbers and crossings, 12: Lithuania: the street OSM has on a link of another name, 13: house numbers up to 300 m from their street, 14: Lithuania: the roads of a village without street names, 15: ferry lines, 16: the attribute words of levels 2-4 and the highest level in those of level 1, 17: a street's record by its houses: their town (Lithuania), no number twice, 18: a house's number on the link beside it before the disc's ranges, 19: Lithuania: the street of houses without a road of it on the road beside them, 20: house numbers in as few ranges as they can be, 21: the parts of one street of one town in one record, a plain number before one with a letter, 22: a part of a record leaves it when another has its house numbers, 23: and does not come back with the disc's numbers, 24: ranges of house numbers as they run along the link
 _JOB = {}                   # what build_group's worker processes read (inherited by fork)
 
 

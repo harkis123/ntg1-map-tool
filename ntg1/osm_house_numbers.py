@@ -50,6 +50,12 @@ NEAR_M = 25.0
 # A range runs over numbers that no house of the street has, as the disc's do, but over a
 # gap of no more than this
 GAP = 20
+# The unit puts the first number of a range at the start of the link, the last at its end and
+# the others between by their numbers, a number alone at the middle (measured with the
+# disc's own software; so the disc writes half of its ranges from high to low). On a longer link
+# than this, houses that a range would put farther off are numbers alone, up to so many
+LONG_M, ALONE = 80.0, 6
+MOST_GROUPS = 14                # on one link: as the disc has
 
 
 TWO_NUMBERS = ("CZ", "SK")             # countries whose "1234/5" is conscription/orientation
@@ -175,34 +181,47 @@ def nearest_links(points: list, nodes: dict, links: dict, street_links: dict, st
         yield best
 
 
-def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None) -> tuple:
+def _along(point: tuple, a: tuple, b: tuple) -> float:
+    """Where a house stands along the road from ``a`` to ``b``: 0 at its start, 1 at its end."""
+    k = _scale(point[1])
+    dx, dy = (b[0] - a[0]) * k, b[1] - a[1]
+    size = dx * dx + dy * dy
+    return 0.5 if size == 0 else max(0.0, min(1.0, ((point[0] - a[0]) * k * dx + (point[1] - a[1]) * dy) / size))
+
+
+def place(points: list, nodes: dict, links: dict, street_links: dict, street_ids, piece: Optional[dict] = None,
+          along: Optional[dict] = None) -> tuple:
     """Assign points [((x, y), street, number, ...)] to links: each number to the nearest
     street of its name (``nearest_links`` with ``middle``; one name has several name IDs,
     ``street_records``). ``piece``: {(name ID, link id): k} where one name ID has several
     streets apart; a number is placed once on each. Returns ({(name ID, link id): {"L": set,
-    "R": set}}, unplaced count)."""
-    best_of = {}                        # (name ID, its street, number) -> (distance, link, side)
+    "R": set}}, unplaced count). ``along`` gets {(name ID, link id): {number: where its house
+    is along the link}}."""
+    best_of = {}                        # (name ID, its street, number) -> (distance, link, side, the house)
     unplaced = 0
-    for (_, _, number, *_), best in zip(points, nearest_links(points, nodes, links, street_links, street_ids, middle=True)):
+    for (point, _, number, *_), best in zip(points, nearest_links(points, nodes, links, street_links, street_ids, middle=True)):
         if best is None:
             unplaced += 1
             continue
         off, lid, side, nid = best
         spot, rank = (nid, piece.get((nid, lid)) if piece else None, int(number)), (isinstance(number, Lettered), off)
         if spot not in best_of or rank < best_of[spot][0]:
-            best_of[spot] = rank, lid, side     # a number tagged twice (entrance and building), 5 and 5A
+            best_of[spot] = rank, lid, side, point      # a number tagged twice (entrance and building), 5 and 5A
     found = defaultdict(lambda: {"L": set(), "R": set()})
-    for (nid, _, number), (_, lid, side) in best_of.items():
+    for (nid, _, number), (_, lid, side, point) in best_of.items():
         found[(nid, lid)][side].add(number)
+        if along is not None:
+            along.setdefault((nid, lid), {})[number] = _along(point, *(nodes[n] for n in links[lid]))
     return dict(found), unplaced
 
 
-def runs(numbers, taken=()) -> list:
+def runs(numbers, taken=(), along: Optional[dict] = None, metres: float = 0.0) -> list:
     """The numbers of one side of a link as NumberRanges, of every number or of every second
     one, whichever are fewer. ``taken``: numbers of the street that are elsewhere; no range
     runs over one of them (the unit takes the first group that has a number). On the disc a
     link has 14 groups at most; the 45 houses 43-87 along a road of a garden colony, all on
-    one side, had been as many groups."""
+    one side, had been as many groups. ``along``: {number: where its house is along the link
+    (0 to 1)}, ``metres``: how long that is: a range starts with the number at its start."""
     def join(some: list, step: int) -> list:
         out = []
         for n in some:
@@ -215,13 +234,26 @@ def runs(numbers, taken=()) -> list:
     second = join([n for n in numbers if n & 1], 2) + join([n for n in numbers if not n & 1], 2)
     every = join(numbers, 1)
     best, step = (every, 1) if len(every) < len(second) else (sorted(second), 2)
-    return [NumberRange(a, b, step if a != b else 1) for a, b in best]
+    out = []
+    for a, b in best:
+        some = [(n, along[n]) for n in numbers if a <= n <= b and (n - a) % step == 0 and n in along] if along and a != b else []
+        middle = sum(n for n, _ in some) / max(1, len(some))
+        if sum((n - middle) * t for n, t in some) < 0:
+            a, b = b, a
+        off = max((abs(t - (n - a) / (b - a)) for n, t in some), default=0.0)
+        if some and metres > LONG_M and len(some) <= ALONE and off > max(abs(t - 0.5) for _, t in some):
+            out += [NumberRange(n, n) for n in numbers if min(a, b) <= n <= max(a, b) and (n - a) % step == 0]
+        else:
+            out.append(NumberRange(a, b, step if a != b else 1))
+    return out
 
 
-def link_groups(left: set, right: set, taken=frozenset()) -> list:
+def link_groups(left: set, right: set, taken=frozenset(), along: Optional[dict] = None, metres: float = 0.0) -> list:
     """[(left range or None, right range or None)] for one link. ``taken``: the numbers of
-    the street, of this link and of others."""
-    lr, rr = runs(left, taken - left), runs(right, taken - right)
+    the street, of this link and of others; ``along``, ``metres``: as for ``runs``."""
+    lr, rr = runs(left, taken - left, along, metres), runs(right, taken - right, along, metres)
+    if max(len(lr), len(rr)) > MOST_GROUPS and metres > 0:
+        return link_groups(left, right, taken, along)
     return [(lr[i] if i < len(lr) else None, rr[i] if i < len(rr) else None)
             for i in range(max(len(lr), len(rr)))]
 
@@ -248,12 +280,13 @@ def numbers_by_street(section: bytes) -> dict:
 
 
 def street_groups(items: list, more: set = frozenset()) -> list:
-    """The groups of ``items`` [(left set, right set, (block, word))], for
+    """The groups of ``items`` [(left set, right set, (block, word), and maybe where the
+    houses are along the link and its length, as for ``runs``)], for
     ``xac_refs.join_groups``: in the order of their links, so that most references are short.
     ``more``: numbers that other groups of the record have."""
-    taken = frozenset(more).union(*(side for left, right, _ in items for side in (left, right)))
+    taken = frozenset(more).union(*(side for left, right, *_ in items for side in (left, right)))
     return [(encode_group(lg, rg, [ref])[:-3], [ref])           # without its own, absolute reference
-            for left, right, ref in sorted(items, key=lambda i: i[2]) for lg, rg in link_groups(left, right, taken)]
+            for left, right, ref, *where in sorted(items, key=lambda i: i[2]) for lg, rg in link_groups(left, right, taken, *where)]
 
 
 def _sides(groups: list) -> int:
@@ -262,7 +295,7 @@ def _sides(groups: list) -> int:
 
 def renew(section: bytes, streets: dict, known) -> tuple:
     """(HAUSNUMMERN section with frame, groups of the disc left out) with the records of
-    ``streets`` {name ID: [(left set, right set, (block, word))]} written anew: these
+    ``streets`` {name ID: ``street_groups``'s items} written anew: these
     numbers first, then the groups the record had, but for those whose every number is in
     ``known(name ID, chain)``, the numbers the street now has where that chain runs.
     Header +36 follows the number of sides."""

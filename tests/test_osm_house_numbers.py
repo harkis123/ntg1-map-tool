@@ -88,12 +88,34 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(ohn.link_groups({1, 3}, {2, 4, 8}, {1, 2, 3, 4, 6, 8}),
                          [(NumberRange(1, 3, 2), NumberRange(2, 4, 2)), (None, NumberRange(8, 8))])
 
+    def test_ranges_run_along_the_link(self):
+        """The unit puts the first number at the link's start, the last at its end, one alone at its middle."""
+        up, down = {1: 0.1, 3: 0.4, 5: 0.9}, {1: 0.9, 3: 0.6, 5: 0.0}
+        self.assertEqual(ohn.runs({1, 3, 5}, {2, 4}, up, 300.0), [NumberRange(1, 5, 2)])
+        self.assertEqual(ohn.runs({1, 3, 5}, {2, 4}, down, 300.0), [NumberRange(5, 1, 2)])
+        self.assertEqual(ohn.runs({1, 3, 5, 7}, {2}, down, 300.0), [NumberRange(7, 1, 2)])          # 7 is one of the disc's
+        self.assertEqual(ohn.runs({4}, (), {4: 0.9}, 300.0), [NumberRange(4, 4)])
+        # two houses at the middle of a long link are nearer to it than to its ends; on a short one it does not matter
+        self.assertEqual(ohn.runs({1, 3}, {2}, {1: 0.45, 3: 0.6}, 300.0), [NumberRange(1, 1), NumberRange(3, 3)])
+        self.assertEqual(ohn.runs({1, 3}, {2}, {1: 0.45, 3: 0.6}, 50.0), [NumberRange(1, 3, 2)])
+        self.assertEqual(ohn.link_groups({1, 3}, {2, 4}, {1, 2, 3, 4}, {1: 0.9, 3: 0.1, 2: 0.1, 4: 0.9}, 200.0),
+                         [(NumberRange(3, 1, 2), NumberRange(2, 4, 2))])
+
+    def test_no_more_groups_on_a_link_than_the_disc_has(self):
+        """Six pairs of neighbours, each pair at the middle: ranges after all."""
+        here = {n + k for n in range(100, 700, 100) for k in (0, 2, 4)}
+        along = {n: 0.5 + (n % 100) / 1000 for n in here}
+        self.assertEqual(len(ohn.runs(here, (), along, 300.0)), 18)
+        self.assertEqual(len(ohn.link_groups(here, set(), frozenset(here), along, 300.0)), 6)
+
     def test_place_side_and_duplicates(self):
         nodes = {"a": (0, 0), "b": (1000, 0)}
         links = {1: ("a", "b")}
         pts = [((500, 20), "X", 1), ((500, -20), "X", 2), ((500, 10), "X", 1), ((500, 20), "Y", 5)]
-        found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: [7] if s == "X" else [])
-        self.assertEqual(found, {(7, 1): {"L": {1}, "R": {2}}})
+        along = {}
+        found, unplaced = ohn.place(pts, nodes, links, {7: [1]}, lambda s: [7] if s == "X" else [], along=along)
+        self.assertEqual((found, along), ({(7, 1): {"L": {1}, "R": {2}}}, {(7, 1): {1: 0.5, 2: 0.5}}))
+        self.assertEqual([ohn._along(p, (0, 0), (1000, 0)) for p in ((-50, 9), (250, 9), (2000, 9))], [0.0, 0.25, 1.0])
         self.assertEqual(unplaced, 1)
 
     def test_a_plain_number_before_one_with_a_letter(self):
