@@ -997,16 +997,48 @@ class PagedList:
         return out
 
     def index_matches(self) -> bool:
-        for ix, count, first, letters in self.index_content():
+        content = self.index_content()
+        for ix, count, first, letters in content:
             if ix.get(101) != count or first is None or self.s.hit(ix.get(45)) != first:
                 return False
             have = [(ix.get(83, item=i), self.s.hit(ix.get(60, item=i))) for i in range(len(ix.items))]
             if [(l, (id(t[0]), id(t[1]))) for l, t in have] != [(l, (id(t[0]), id(t[1]))) for l, t in letters]:
                 return False
-        return True
+        return self._cut_off(content) is None
+
+    def _cut_off(self, content: list):
+        """The first index of ``index_content`` below the head that no letter leads to (V19 has
+        none in any country)."""
+        led = {id(target[0]) for _, _, _, letters in content for _, target in letters}
+        return next((ix for ix in self.indexes if ix is not self.head and id(ix) not in led), None)
+
+    def _index_above(self, lost) -> None:
+        """An index in front of ``lost``, which a new name cut off: the name has the letter that
+        led there but not the whole prefix (``DARZIELVE`` beside the 62 names of ``DARZINU ``
+        in Latvia). By the original's rule the letter leads to an index of all that its names
+        have in common now, and one of that index's letters to ``lost``."""
+        prefix = self._prefix(lost)
+        above = max((p for p in map(self._prefix, self.indexes) if p != prefix and prefix.startswith(p)), key=len, default="")
+        names = [t for t, _, _ in self.entries() if t.startswith(prefix[:len(above) + 1])]
+        shared = names[0]
+        while not all(t.startswith(shared) for t in names):
+            shared = shared[:-1]
+        if len(shared) >= len(prefix):
+            raise LitError("no letter leads to the index %r of a list" % prefix)
+        block = self.s.where[id(lost)]
+        # the prefix is plain, as the original's are, and a part of the other's: none of it is a token of the block
+        index = Record(INDEX, [Field(56, 0, 0), Field(102, 0, _To(self.head)), Field(101, 0, len(names)),
+                               Field(81, 0, shared.encode("latin-1")), Field(45, 0, None)], [])
+        recs = self.s.blocks[block].records
+        self.s.insert_record(block, next(i for i, r in enumerate(recs) if r is lost), index, 14 + len(shared))
+        self.indexes.insert(next(i for i, ix in enumerate(self.indexes) if ix is lost), index)
 
     def write_indexes(self) -> None:
-        for ix, count, first, letters in self.index_content():
+        content = self.index_content()
+        while (lost := self._cut_off(content)) is not None:
+            self._index_above(lost)
+            content = self.index_content()
+        for ix, count, first, letters in content:
             if any([(f.id, f.sub) for f in it] != [(83, 0), (60, 0)] for it in ix.items):
                 raise LitError("unexpected letter-index item")
             before = len(ix.items)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from collections import Counter
 
 from ntg1 import lit_update as lu
 from ntg1.lit import TokenTable
@@ -19,6 +20,7 @@ def session(records: list) -> lu.Session:
     s.blocks = {5: Block(5, entry, 0, 24, 0, 0, TokenTable({}, 0), records + [Record(lu.END, entry=entry)])}
     s.where = {id(r): 5 for r in s.blocks[5].records}
     s.raws, s.holder, s.changed, s.exact, s.list_of = {}, {}, {}, {}, {}
+    s.sizes, s.grown, s.budgets, s.limit, s.spread, s.total = {5: 0}, Counter(), {}, 45000, True, 0
     s.key = lu.collation_key
     s.old = lu._Entries()
     s.old.add(5, s.blocks[5].records)
@@ -66,6 +68,46 @@ class IndexTests(unittest.TestCase):
         lst = lu.PagedList(s, Ref(5, 0))
         self.assertTrue(lst.index_matches())
         self.assertEqual([letter for letter, _ in lst.index_content()[0][3]], [b"", 32, ord("K")])
+
+    def kelmijos(self) -> tuple:
+        """(session, list): one name under A, 60 of ``KELMIJOS SODU `` under K, with their index."""
+        sodu = sorted(("KELMIJOS SODU %d-OJI GATVE" % n for n in range(1, 61)), key=lu.collation_key)
+        digits = sorted({n[14] for n in sodu})
+        head, first = index("", 61, 0, []), page(["ALYVU GATVE"])
+        nested, pages = index("KELMIJOS SODU ", 60, 0, []), [page([n for n in sodu if n[14] == c]) for c in digits]
+        s = session([head, first, nested] + pages)
+        lst = lu.PagedList(s, Ref(5, 0))
+        lst.write_indexes()
+        self.assertTrue(lst.index_matches())
+        return s, lst
+
+    def test_an_index_that_a_new_name_cuts_off(self):
+        """K led to the index of ``KELMIJOS SODU ``. With ``KELIO GATVE`` and ``KELMES GATVE``
+        there it leads to one of ``KEL``, whose M leads to one of ``KELM``, and that one's I to
+        the old one (Vilnius had it without a letter, Dec 22)."""
+        s, lst = self.kelmijos()
+        for name in ("KELIO GATVE", "KELMES GATVE"):
+            self.assertIsNotNone(lst.insert(name, lambda page, name=name: (name.encode(), Ref(9, 0))))
+        self.assertFalse(lst.index_matches())
+        lst.write_indexes()
+        self.assertTrue(lst.index_matches())
+        self.assertEqual([(lst._prefix(ix), ix.get(101)) for ix in lst.indexes],
+                         [("", 63), ("KEL", 62), ("KELM", 61), ("KELMIJOS SODU ", 60)])
+        kel, kelm, sodu = lst.indexes[1:]
+        under = lambda ix: {chr(it[0].value): s.hit(it[1].value)[0] for it in ix.items}
+        self.assertIs(under(lst.head)["K"], kel)
+        self.assertIs(under(kel)["M"], kelm)
+        self.assertIs(under(kelm)["I"], sodu)
+        again = lu.PagedList(s, Ref(5, 0))                  # read in file order: the new ones stand in front of the old
+        self.assertEqual([id(ix) for ix in again.indexes], [id(ix) for ix in lst.indexes])
+        self.assertEqual(len(again.entries()), 63)
+
+    def test_an_index_that_no_letter_leads_to_does_not_match(self):
+        s, lst = self.kelmijos()
+        lst.pages[0].items[0][1].value = b"KALVU GATVE"     # K has two names' beginnings: its first name's page
+        s.raws.clear()
+        lst.head.items = [[Field(83, 0, ord("K")), Field(60, 0, lu._To(lst.pages[0]))]]
+        self.assertFalse(lst.index_matches())
 
 
 class GroupTests(unittest.TestCase):
