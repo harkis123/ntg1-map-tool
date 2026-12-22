@@ -1138,7 +1138,11 @@ class Stage:
                 near = [(name, r, pos) for c, name, r, pos in self.known.get(self._street_key(text), ())
                         if c is t.commune and self._may_use(t, r)
                         and distance_m(pos, middle) <= (PLACE_M if id(r) in self.owner else MATCH_M)]
-                self._enter_street(t, text, self.on_road, houses, near)
+                # at the house in their middle: the routing tile names the road beside each house
+                # (``street_records.roads_by_houses``), and the middle of farms may be 1 km from all
+                def on_road(p, houses=houses):
+                    return self.on_road(min((h[0] for h in houses), key=lambda q: distance_m(q, p)))
+                self._enter_street(t, text, on_road, houses, near)
                 count["streets_of_houses_far_from_their_road"] += 1
         self._settle_the_rest()
         self._villages(homes)

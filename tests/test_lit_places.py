@@ -354,6 +354,7 @@ class StreetTests(unittest.TestCase):
                 ("OTRAJI", "Tala iela", (x + 3000, y + 4500), (6, 8)),
                 ("SENAJI", "Divu iela", (x + 900, y - 900), (1,)),
                 ("SENAJI", "Divu iela", (x + 900, y + 1500), (2,)),
+                ("MALAJI", "Lauku iela", (x - 4000, y - 400), (31, 33)), ("MALAJI", "Lauku iela", (x - 4000, y + 500), (32,)),
                 ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)),
                 ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,)),
                 ("KATRAJI", "Miera iela", by("MIERA IELA", 60, 30), (993,)),
@@ -377,7 +378,8 @@ class StreetTests(unittest.TestCase):
             across("Jauna iela", *by(cls.theirs, 500, 500)),
             across(cls.MILENBAHA, *spot[cls.MILENBAHA])), [])
         # as a build does it: the update first, which leaves the new streets and the numbers to ``enter``
-        report = {"a tile": {"roads": roads + road(None, (x - 4500, y + 200), (x - 3500, y + 200))}}
+        report = {"a tile": {"roads": roads + road(None, (x - 4500, y + 200), (x - 3500, y + 200))
+                             + road(None, (x - 4100, y - 420), (x - 3900, y - 420))}}
         addresses = lu.Points((point, street, homes.number[k]) for point, street, k in homes.points)
         blocks = lu.lit_for_tiles(cls.lit, "LV", report, None, incoming, points=(addresses, []),
                                   settled=(lp.Atlas(cls.places, []), homes))
@@ -496,6 +498,14 @@ class StreetTests(unittest.TestCase):
         records = self.streets("OTRAJI")["TALA IELA"]
         self.assertEqual(self.numbers(records), [{6, 8}])
         self.assertLess(lp.distance_m(self.place(records[0]), self.at["OTRAJI"]), 5)
+
+    def test_two_farms_without_a_road_of_their_street(self):
+        """The record is on the road beside one of them (the routing tile gives that road the
+        name), not on the one between them."""
+        record, = self.streets("MALAJI")["LAUKU IELA"]
+        self.assertEqual(self.numbers([record]), [{31, 32, 33}])
+        x, y = self.at["MALAJI"]
+        self.assertLess(lp.distance_m(self.place(record), (x, y - 420)), 5)
 
     def test_the_update_leaves_the_streets_to_the_settlements(self):
         """Alone it would put GARA IELA into the commune of the nearest record as well."""
