@@ -9,8 +9,9 @@ Rules measured on the original (docs/GDB-LIT.md, "A country's roads"):
 * layer 0 shows every road, layer 1 categories 0-3, layer 2 categories 0-2, layers 3 and
   4 categories 0-1; layers 5 and 6 (Europe at a glance) are left as they are;
 * category 0 is a motorway, written without the road bit (``0x400000``); the others
-  follow the functional class (1 = class 2 ... 4 = local, 6 = restricted, 7 = no
-  vehicles, with ``0x300000``); ``0x800`` tunnel, ``0x1000`` bridge;
+  follow the functional class (1 = classes 1 and 2 ... 4 = local, 6 = restricted, 7 = no
+  vehicles, with ``0x300000``); on layer 4 category 0 is class 1, motorway or not;
+  ``0x800`` tunnel, ``0x1000`` bridge;
 * one-way bits only at layer 0; from layer 1 up the shape is simplified to a few grid
   steps and short lines that touch no other are left out; from layer 2 up there are
   neither bridges nor dead ends shorter than four grid steps. (The original
@@ -51,7 +52,8 @@ SHORTEST_STEPS = 4.0                                    # shortest dead end from
 TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest tiles have 32,117 bytes and
                                                         # 1,418 elements (all 103,540 tiles of the file)
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
-MOTORWAY = ("motorway", "motorway_link")
+CLASS_LAYER = 4                                         # from this layer up functional class 1 is category 0, too
+CLASS_1 = 0x1                                           # a segment's bit for that class (not one of the attribute's)
 KEPT_ACCENTS = "ÄÖÜ"
 PLAIN_SHIELD = " "                                      # as France's D and Poland's national roads have it
 
@@ -63,14 +65,30 @@ def is_road(e: Element) -> bool:
 
 
 def category(word: int, tags: Optional[dict]) -> int:
+    """The road category on layers 0 to 3. Motorways (0) are told by OSM's tags; the class
+    alone does not: of Lithuania's roads of class 1 the original draws 37 % as motorways,
+    of Latvia's and Estonia's none, and hardly any ramp (docs/GDB-LIT.md)."""
     fc = functional_class(word)
     if fc == PEDESTRIAN:
         return 7
-    if fc == 1 or (tags or {}).get("highway") in MOTORWAY:
+    highway = (tags or {}).get("highway")
+    if highway == "motorway" or fc == 1 and not highway:
         return 0
     if fc <= 4:
-        return fc - 1
+        return max(1, fc - 1)
     return 6 if word & 2 else 4
+
+
+def segment_bits(word: int, at) -> int:
+    return (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0) | (CLASS_1 if functional_class(word) == 1 else 0)
+
+
+def on_layer(cat: int, bits: int, layer: int) -> tuple:
+    """(category, attribute bits) of a segment on a layer: from ``CLASS_LAYER`` up all roads
+    of class 1 look like motorways; no bridges where there are no names."""
+    if layer >= CLASS_LAYER and cat == 1 and bits & CLASS_1:
+        cat = 0
+    return cat, bits & (0x1800 if layer in NAME_LAYERS else 0x800)
 
 
 def base_attribute(cat: int, tunnel: bool, bridge: bool) -> int:
@@ -338,8 +356,7 @@ def segments(roads: list, shields: dict) -> list:
         if ref not in numbers:
             numbers[ref] = tuple(road_numbers(tags, shields))
         ramp = bool(at.ramp) or str((tags or {}).get("highway", "")).endswith("_link")
-        out.append((a, b, cat, (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0), sign, names[raw],
-                    numbers[ref], bool(at.roundabout), ramp, False))
+        out.append((a, b, cat, segment_bits(word, at), sign, names[raw], numbers[ref], bool(at.roundabout), ramp, False))
     return _even_categories(out)
 
 
@@ -669,8 +686,7 @@ def packed_segments(roads, shields: dict, out: Optional[Segments] = None) -> Seg
         if ref not in numbers:
             numbers[ref] = tuple(road_numbers(tags, shields))
         ramp = bool(at.ramp) or str((tags or {}).get("highway", "")).endswith("_link")
-        out.append((a, b, cat, (0x800 if at.tunnel else 0) | (0x1000 if at.bridge else 0), sign, names[raw],
-                    numbers[ref], bool(at.roundabout), ramp, False))
+        out.append((a, b, cat, segment_bits(word, at), sign, names[raw], numbers[ref], bool(at.roundabout), ramp, False))
     out.even_categories(start)
     return out
 
@@ -732,19 +748,21 @@ class _Chains:
         return out
 
 
-def packed_chains(S: Segments, limit: int = 127, plain: bool = False, with_direction: bool = True) -> _Chains:
+def packed_chains(S: Segments, limit: int = 127, plain: bool = False, with_direction: bool = True,
+                  layer: Optional[int] = None) -> _Chains:
     """``chains`` of the segments of ``S`` with a category up to ``limit``; ``plain``:
     without street names and bridges, as ``layer_lines`` chains the layers that write
-    none. The same lines in the same order, joined by numbers: a segment's kind and its
-    two nodes are numbers, the ends at a node lie together in one array, and each end's
-    partner is a place in another."""
+    none; ``layer``: with the category and bits they have there (``on_layer``). The same
+    lines in the same order, joined by numbers: a segment's kind and its two nodes are
+    numbers, the ends at a node lie together in one array, and each end's partner is a
+    place in another."""
     ax, ay, bx, by, sign = S.ax, S.ay, S.bx, S.by, S.sign
     sel = array("I", (i for i, c in enumerate(S.cat) if c <= limit))
     m = len(sel)
     kinds, kind_of, kind = [], {}, array("I")
     for i in sel:
-        k = (S.cat[i], S.bits[i] & ~0x1000 if plain else S.bits[i], 0 if plain else S.name[i], S.numbers[i],
-             S.flags[i] & 4)
+        cat, bits = (S.cat[i], S.bits[i]) if layer is None else on_layer(S.cat[i], S.bits[i], layer)
+        k = (cat, bits & ~0x1000 if plain else bits, 0 if plain else S.name[i], S.numbers[i], S.flags[i] & 4)
         at = kind_of.get(k)
         if at is None:
             at = kind_of[k] = len(kinds)
@@ -909,13 +927,13 @@ def layer_lines(segs, layer: int, shift: int):
              max(SPECK, 2 * SHORTEST_STEPS * (1 << shift)))
     packed = isinstance(segs, Segments)
     if packed:
-        lines = packed_chains(segs, limit, layer not in NAME_LAYERS, with_direction=layer == 0)
+        lines = packed_chains(segs, limit, layer not in NAME_LAYERS, with_direction=layer == 0, layer=layer)
         if layer > 0:
             lines = lines.without_loose_ends(*loose)
     else:
-        segs = [s for s in segs if s[2] <= limit]
-        if layer not in NAME_LAYERS:        # no street names, no bridges
-            segs = [s[:3] + (s[3] & ~0x1000, s[4], None) + s[6:] for s in segs]
+        segs = [s[:2] + on_layer(s[2], s[3], layer) + s[4:] for s in segs if s[2] <= limit]
+        if layer not in NAME_LAYERS:        # no street names
+            segs = [s[:5] + (None,) + s[6:] for s in segs]
         lines = chains(segs, with_direction=layer == 0)
         if layer > 0:
             lines = _without_loose_ends(lines, *loose)

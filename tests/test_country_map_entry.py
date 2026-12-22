@@ -20,6 +20,8 @@ class MapRuleTests(unittest.TestCase):
         self.assertEqual(gc.category(0x0000, None), 0)                              # class 1
         self.assertEqual(gc.category(0x0001, {"highway": "motorway"}), 0)           # a motorway of class 2
         self.assertEqual(gc.category(0x0001, {"highway": "primary"}), 1)
+        self.assertEqual(gc.category(0x0000, {"highway": "trunk"}), 1)              # class 1, but no motorway
+        self.assertEqual(gc.category(0x0000, {"highway": "motorway_link"}), 1)      # nor is a ramp
         self.assertEqual(gc.category(0x0003, None), 3)
         self.assertEqual(gc.category(0x0004, None), 4)
         self.assertEqual(gc.category(0x0006, None), 6)                              # restricted local road
@@ -72,6 +74,17 @@ class MapRuleTests(unittest.TestCase):
         self.assertEqual(sorted(l[1] for l in gc.layer_lines(segs, 0, 0)), ["ROUTE~W§N7", "RUE"])
         self.assertEqual([l[1] for l in gc.layer_lines(segs, 2, 5)], ["W§N7"])     # no names, no local roads
         self.assertEqual(gc.layer_lines(segs, 2, 5)[0][0] & 0xFF, 1)
+
+    def test_a_main_road_looks_like_a_motorway_from_layer_4_up_only(self):
+        # one road of two classes, a bridge between them, and a motorway of class 2
+        way = lambda x, y, word, highway, pair=(): ((x, y), (x + 40000, y), word, pair, {"highway": highway, "ref": "A6"})
+        ways = [way(0, 0, 0x0000, "trunk"), way(40000, 0, 0x0001, "trunk"), way(0, 90000, 0x0001, "motorway")]
+        for made in (gc.segments, gc.packed_segments):
+            segs = made(ways, {"A": "¹"})
+            look = lambda layer, shift: sorted((pts[0][1], a & 0x1FFFF, len(pts)) for a, _, pts, _ in gc.layer_lines(segs, layer, shift))
+            for layer, shift in ((0, 0), (1, 3), (2, 5), (3, 7)):       # one line: the class is no reason to break it
+                self.assertEqual([(y, a & 0xFF) for y, a, _ in look(layer, shift)], [(0, 1), (90000, 0)], (made, layer))
+            self.assertEqual([(y, a) for y, a, _ in look(4, 8)], [(0, 0), (0, 1), (90000, 0)])
 
 
 class OldArea:

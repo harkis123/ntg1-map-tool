@@ -557,8 +557,9 @@ attribute word, pair words, OSM tags):
   the part outside, with one vertex more at each cut; everything else in
   the tile (areas, rail, water, borders, points) stays.
 - **Categories.** From the attribute word of the built link (so the map
-  agrees with the routing classes); OSM `motorway` and `motorway_link` are
-  category 0. A numbered road is drawn in one category along its whole
+  agrees with the routing classes); category 0 is OSM's `motorway`, and on
+  layer 4 class 1 as well ("Motorways" below). A numbered road is drawn in one
+  category along its whole
   length, the one most of its length has: where a piece of the rebuilt
   tile has no old road under it, its class comes from a template and can
   differ, and on the overview layers that would be a gap. A number that is
@@ -669,6 +670,20 @@ road).
 | Latvia | `Æ` E, `Ç` A, `È` P |
 | Estonia | `´` E, `µ` one digit, 10 and 92, `¶` two digits, `·` three |
 | Czechia, Slovakia | `ä` E, `ö` D, `ü` one to three digits |
+
+**Motorways (Dec 22).** The lines of V19 under the disc's own links of routing
+class 1, ramps left out (km as category 0 and as category 1):
+
+| Layer | Lithuania | Latvia | Estonia | Luxembourg |
+|---|---|---|---|---|
+| 0 | 598, 1,014 | 0, 1,060 | 0, 418 | 153, 0 |
+| 3 | 441, 894 | 0, 1,007 | 0, 354 | 145, 3 |
+| 4 | 1,567, 3 | 1,072, 0 | 418, 2 | 161, 7 |
+
+So category 0 is a motorway on layers 0 to 3 and any road of class 1 from layer
+4 up. Class 1 as category 0 everywhere, as the generator had it, made motorways
+of 2,250 km in Lithuania where the original has 618 km. Ramps have category 0 on
+none of 1,990 km in the three Baltic countries and on 3 % in Czechia.
 
 **A tile's limits.** Over all 103,540 tiles of the file the largest has
 32,117 bytes and the fullest 1,418 elements, so the compiler divides a tile
