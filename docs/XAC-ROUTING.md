@@ -367,7 +367,9 @@ with the one below because every link is a run of real links with summed
 length and cost. Still open before whole levels can be written:
 
 - the other route options, and a check of the level-4 rule on more tiles;
-- when the router changes level (not read in the firmware yet);
+- when the router changes level (not read in the firmware; seen in the
+  simulator on Dec 22: level 1 in the tiles of the start and the destination,
+  level 2 in their neighbours, level 3 beyond, [LONG-ROUTES.md](LONG-ROUTES.md));
 - the 27 of 235 level-2 nodes in Monaco that the node rule does not
   explain;
 - `NACHBARN`, `VIA-LISTE` and `L4 LOAD TABLE` in `ED722.xah`. (The block

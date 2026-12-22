@@ -160,7 +160,8 @@ From the firmware work so far ([XAC-ROUTING.md](XAC-ROUTING.md),
    along the route the unit keeps only the first block bands of each
    detailed tile (up to `c1` or `c3`, by a memory profile it chooses from
    the free memory) plus the blocks the paths' lists name.
-5. **Not known:** when the router changes level (by distance? by tile?),
+5. **Not known:** when the router changes level (by distance? by tile?;
+   answered on Dec 22, "Which level the router takes in each tile", below),
    which message belongs to which failure, and what `L4 LOAD TABLE`,
    `FE_MIX_INFO` and `VIA-LISTE` in `ED722.xah` hold. These have never been
    read in the firmware.
@@ -784,3 +785,84 @@ level-3 slot (157 on v7): dead ends of a tile's own level 3, as the
 searches leave them. A road that reaches the country's border at a new
 place still ends there. And the rule itself: what the disc's levels 3 and
 4 hold beyond the through routes of the group.
+
+## Which level the router takes in each tile (Dec 22)
+
+The first route the software reports in the simulator ([tools/README.md](../tools/README.md))
+still names links of levels 2 to 4, so the level of every tile it crossed can
+be read from the block numbers (`ntg1/route_links.py` leaves these links
+unresolved; `subset.tile_table` gives their tile and level). 119 routes on V19
+and on two discs with Lithuania from OSM, 41 to 1,347 km:
+
+- the tile of the start and the tile of the destination: **level 1**;
+- their neighbours in `NACHBARN` of `ED722.xah`: **level 2**;
+- every tile beyond: **level 3**, however long the route is.
+
+All 50 routes on V19 and 113 of the 119 follow this to the tile. In the other
+six the start lies at a tile's edge (Jurbarkas, or Vilnius where the split line
+runs through the city): the tile beyond the edge is held at level 1 as well,
+and its neighbours at level 2.
+
+Vilnius to Klaipeda (307 km): `LT09` 1, `LT02` 2, `LT03` and `LT05` 3, `LT06`
+and `LT0G` 2, `LT0J` 1. Klaipeda to Wien (1,346 km): level 3 in all 40 tiles
+between the neighbours of the two ends. **Level 4 was never used**, so what it
+holds matters less than level 3. Splitting a tile brings level 3 nearer: the
+half of a neighbour that does not touch the start's tile is a tile beyond.
+
+A model with this rule (the tiles at those levels, joined where a crossing
+has the slot, the cost tables with the bend penalty, one-ways and forbidden
+turns) gives the software's length within 3 km for 34 of 44 routes in
+Lithuania; the others differ in the first streets of a city.
+
+### Forbidden turns (Dec 22)
+
+The searches that choose levels 2 to 4 did not know the forbidden turns, the
+router does. On the first disc with Lithuania from OSM the software went from
+Vilnius to Siauliai over 234 km in 171 minutes (V19: 213 km, 153 minutes). At
+the junction of the Panevezys bypass (`LT0C`, level 2 on this route) the level
+held the slip road from the south to the city and, for the way west, the
+turn back at its end, which OSM forbids (`no_left_turn`); the loop slip roads
+that lead west were not in the level. The software went on to the next
+junction and came back, 22 km. Vilnius to Mazeikiai took the other motorway
+for the same reason (339 instead of 294 km).
+
+The searches now obey `graph.forbidden` (`higher_levels.banned_after`), and a
+higher-level link does not run over a node where the turn along it is
+forbidden (`kept_nodes`). V19's levels obey them as well: over 29 tiles the
+rule finds 135,293 of the disc's 145,725 level-2 links with the forbidden
+turns and 134,701 without, and no more links that the disc does not have.
+
+### The crossings of levels 3 and 4 inside the group (Dec 22)
+
+The question left open above ("Why not every old pair") was what the disc's
+level 3 holds beyond the through routes of the group. Lithuania's 21 tiles
+as the group, V19's own data, searched inside the level below:
+
+| V19's level 3 (5,173 km) | chosen | in both | of V19 | of the choice |
+|---|---|---|---|---|
+| routes between the outer crossings (the rule so far) | 5,650 km | 4,379 km | 85 % | 77 % |
+| between all crossings of the level, all classes | 6,634 km | 4,788 km | 93 % | 72 % |
+| between all crossings, links of class 0 to 2 | 5,640 km | 4,762 km | 92 % | 84 % |
+
+At level 4 the routes between all its crossings are the disc's level: 1,687 of
+Lithuania's 1,688 km (1,633 by the rule so far), 8,683 of Czechia's 8,769 km
+(7,718). So the crossings between the tiles of the group are ends of the
+level's routes too, and level 3 is a net of main roads: 5,102 of its 5,173 km
+are class 0 to 2.
+
+`group_selection` keeps what it chose before and adds the routes of class 0 to
+2 between all the crossings (`CROSSING_LEVELS`). Before, a country built alone
+lost the crossings no route across it needs, a third of Lithuania's at level 3:
+in `LT06` only the A1 was left (52 km of 183 km).
+
+### A motorway to the border is two one-way roads (Dec 22)
+
+Counted alone, 83 km of Lithuania's class-0 network and 10 % of its level 4 are
+not connected: the carriageways of the A5 (motorway since 2025) between Kaunas
+and the Polish border. That is no gap. Both carriageways have the disc's
+border nodes at the border, and beyond it the road of the next tile joins
+them: with the tiles of the neighbours joined, every class network and every
+level of Lithuania is one piece again. V19 has the same at its motorways to a
+border (Poland alone: 159 km of `PL05`'s level 4, 109 km of `PL04`'s). The
+software drives the A5 both ways: Klaipeda to Suwalki 328 km and back 329 km,
+Tallinn to Warszawa 1,010 km and back 1,011 km.
