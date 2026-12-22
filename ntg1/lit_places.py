@@ -555,7 +555,7 @@ class Book:
     def estimate(self, r) -> int:
         """The bytes of a record, about: a new one's from its parts, as they came out in
         Lithuania's 111 blocks (a name takes 5 bytes and a sixth of its own letters, the
-        others are in tokens): all together within 1%."""
+        others are in tokens): all together 3% more than they are."""
         if self.s.where[id(r)] != NEW:
             return self.size[id(r)]
         n = len(r.items)
@@ -1099,8 +1099,9 @@ class Stage:
         self.new_streets = defaultdict(lambda: defaultdict(list))   # id(commune) -> {name: [new record]}
         self.members = defaultdict(lambda: defaultdict(list))       # id(locality) -> {name: [record that it did not have]}
         self.crosses = defaultdict(list)        # id(commune) -> [(new record, its name, position, names that cross it)]
-        self.houses, self.part_grid = _Houses(homes, self.atlas.settlements), {}
-        self.abroad = set()                     # ids of the disc's records on a street that no place of theirs has houses on
+        self.fresh = []                         # [(name, new record, position, names that cross it)]
+        self.houses, self.old_records = _Houses(homes, self.atlas.settlements), {}
+        self.abroad = set()                     # ids of the disc's records on a street where no place of theirs has houses
         home = self._homes(homes)
         self.lived = set(home) | {i for i, st in enumerate(self.atlas.settlements) if st.numbers}
         done = bytearray(len(homes.number))     # the addresses on a road of their street's name
@@ -1141,6 +1142,7 @@ class Stage:
                 count["streets_of_houses_far_from_their_road"] += 1
         self._settle_the_rest()
         self._villages(homes)
+        self._under_old_names()
         for c in self.communes:                 # those that ``lit_update`` split pages of too
             com = c.streets
             if com is not None and com.usable and (
@@ -1270,6 +1272,7 @@ class Stage:
         if crossing:
             self.crosses[id(c)].append((r, text, spot, tuple(sorted(crossing))))
         self.known[self._street_key(text)].append((c, text, r, spot))
+        self.fresh.append((text, r, spot, crossing))
         self.count["streets_added"] += 1
         self._take((self._part_at(c, spot) if t is c and text != t.name else None) or t, text, r, spot)
         return text, r, spot
@@ -1311,16 +1314,47 @@ class Stage:
         record nearest to it, as in ``lit_update`` (None: the city has no parts)."""
         if c.node is None or not any(self._is_part(t) for t in c.locals):
             return None
-        grid = self.part_grid.get(id(c))
+        o = self._old_place_at([c], spot)
+        return o if o is not None and self._is_part(o) else None
+
+    def _old_place_at(self, communes: list, spot) -> Optional[_Town]:
+        """The locality whose the disc's street record nearest to ``spot`` is, of the records in
+        the lists of ``communes``; None: a commune's own, or there is none within 1.5 km."""
+        from .lit_update import _RecordGrid
+        key = id(communes[0]) if len(communes) == 1 else None
+        grid = self.old_records.get(key)
         if grid is None:
-            from .lit_update import _RecordGrid
-            grid = self.part_grid[id(c)] = _RecordGrid()
-            for _, _, _, records in c.streets.names:
-                for r in records:
-                    grid.add(self.book.native(r, r.get(34)), c, r)
+            grid = self.old_records[key] = _RecordGrid()
+            for c in communes:
+                for _, _, _, records in c.streets.names if c.streets is not None and c.streets.usable else ():
+                    for r in records:
+                        grid.add(self.book.native(r, r.get(34)), c, r)
         near = grid.nearest([spot], spot)
         o = self.owner.get(id(near[2])) if near else None
-        return o if o is not None and o is not c and self._is_part(o) else None
+        return o if o is not None and o is not o.commune else None
+
+    def _under_old_names(self) -> None:
+        """A locality of the disc that is no settlement of OpenStreetMap has the new streets
+        beside it as well, by records of their own, if they are of the settlement whose houses
+        stand at its streets: those of BENDORAI say Bendoriai, those of NIDA Neringa, and who
+        looks for a street there may know the name from the disc."""
+        city = lambda t: t.node is not None and self.atlas.settlements[t.node].rank == 5
+        gone = {id(t) for t in self.towns.values() if t is not t.commune and t.node is None and not city(t.commune)}
+        beside = defaultdict(Counter)
+        for near in self.known.values():
+            for _, _, r, pos in near:
+                if id(self.owner.get(id(r))) in gone:
+                    beside[id(self.owner[id(r)])].update(self.houses.beside([(pos, pos)], BESIDE_M[0]))
+        now = {key: self.place_of.get(min(votes, key=lambda i: (-votes[i], i))) for key, votes in beside.items() if votes}
+        for name, r, spot, crossing in self.fresh[:]:
+            t, o = self.owner[id(r)], self._old_place_at(self.communes, spot)
+            if o is None or o is t or now.get(id(o)) is not t or name == t.name or any(
+                    self.owner.get(id(x)) is o and distance_m(pos, spot) <= PLACE_M
+                    for _, _, x, pos in self.known[self._street_key(name)]):
+                continue
+            _, copy, _ = self._new_street(o, name, spot, crossing)
+            copy.fields += [f for f in r.fields if (f.id, f.sub) == (52, 10)]
+            self.count["streets_under_an_old_name_too"] += 1
 
     def _settle_the_rest(self) -> None:
         """The disc's street records that no locality has and no house names, in the set of the
@@ -1344,8 +1378,8 @@ class Stage:
                     else:
                         if told is None:
                             lst = self._set_at(item[-1].value)
-                            told = [id(x) for name, it, _ in (self._entries(lst) if lst is not None else ()) if name in c.texts
-                                    for x in com._records(it[-1].value)]
+                            told = [id(x) for name, it, _ in (self._entries(lst) if lst is not None else ())
+                                    if name in c.texts for x in com._records(it[-1].value)]
                         t = None if beside or id(r) in told else self.place_of.get(self._settlement_at([(pos, pos)]))
                         if t is None or t.commune is not c:
                             continue
@@ -1438,7 +1472,7 @@ class Stage:
                 first[text] = min(at, key=lambda r: b.at[id(r)])
         given = {id(r) for t in c.locals for records in self.members.get(id(t), {}).values() for r in records}
         heads = {}                              # name -> the new group in front of its new records
-        self.front, self.behind = {}, defaultdict(list)     # id(old record) -> a new group in front of it, new records behind
+        self.front, self.behind = {}, defaultdict(list)     # id(old record) -> a new group in front, new records behind
         self.longer = {}                        # id(group of the disc) -> (it, new records behind its own)
         self.runs = {}                          # ids of the records of a name's group -> the group
         idle = []                               # the records of sets that no name leads to any more
@@ -1539,12 +1573,13 @@ class Stage:
         """The entries of a name's set with the records ``of`` the places; None: as they were.
         What the set has under other names (postcodes) stays."""
         com, one = c.streets, {x: t.name for t in [c] + c.locals for x in t.texts}      # a place of several names is one
-        was = [(one.get(name, name), name, it, member) for name, it, member in (self._entries(lst) if lst is not None else ())]
+        entries = self._entries(lst) if lst is not None else ()
+        was = [(one.get(name, name), name, it, member) for name, it, member in entries]
         has, want = defaultdict(list), {}
         for name, _, it, _ in was:
             has[name] += com._records(it[-1].value)
         for name, records in of.items():        # what a place has and its entry lacks
-            if name == c.name and lst is not None:      # (not what the set tells by a postcode alone, and no settlement has)
+            if name == c.name and lst is not None:      # (not what stands there by a postcode alone and is nobody's)
                 records = [r for r in records if id(r) in self.owner]
             more = [r for r in records if not any(r is x for x in has.get(name, ()))]
             if more:

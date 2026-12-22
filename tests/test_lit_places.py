@@ -317,6 +317,8 @@ class StreetTests(unittest.TestCase):
         cls.lit, incoming = disc_lit()
         first, last = lu.country_blocks(cls.lit, "LV")
         stage = lp.Stage(cls.lit, first, last, lp.Atlas([], []), None, Counter())
+        cls.lists = lambda communes: [c for c in communes if c is not None and any(n[0] == "GARA IELA" for n in c.names)]
+        cls.had = len(cls.lists([t.streets for t in stage.communes]))
         cls.was = {}                            # street -> (position, numbers) on the disc
         for commune, street in (("ABELI", "NERETAS IELA"), ("AKNISTE", "MIERA IELA"), ("LAIDZE", cls.MILENBAHA)):
             c = next(t for t in stage.communes if t.name == commune)
@@ -331,36 +333,56 @@ class StreetTests(unittest.TestCase):
             for r in records if c.streets.sets_of.get(id(r)))
         cls.owner = stage.towns[id(c.streets.localities[c.streets.sets_of[id(record)][0]][0])].name
         cls.was[cls.theirs] = (stage.book.native(record, record.get(34)), lu._numbers(record))
-        (x, y), (u, v), (p, q), (m, n) = (cls.was[k][0] for k in ("NERETAS IELA", "MIERA IELA", cls.theirs, cls.MILENBAHA))
+        x, y = cls.was["NERETAS IELA"][0]
+        spot = {k: at for k, (at, _) in cls.was.items()}
+        by = lambda street, dx, dy=0: (spot[street][0] + dx, spot[street][1] + dy)
         village = next(t for t, _, _ in stage.names["ZVIRGZDI"].places if t.commune.name == "LAIDZE")
-        cls.at = at = {"SENAJI": (x + 300, y), "JAUNAJI": (x, y - 3500), "PIRMAJI": (x, y + 4000), "OTRAJI": (x + 3000, y + 4000),
-                       "MALAJI": (x - 4000, y), "KATRAJI": (u, v + 100), "DVINAJI": (x - 3000, y + 3500), "BLAKUSI": (p, q + 200),
-                       "ZVIRGZDI": village.spot or stage._middle(village)}
+        cls.at = at = {
+            "SENAJI": (x + 300, y), "JAUNAJI": (x, y - 3500), "PIRMAJI": (x, y + 4000), "OTRAJI": (x + 3000, y + 4000),
+            "MALAJI": (x - 4000, y), "DVINAJI": (x - 3000, y + 3500), "KATRAJI": by("MIERA IELA", 0, 100),
+            "BLAKUSI": by(cls.theirs, 0, 200), "ZVIRGZDI": village.spot or stage._middle(village)}
         cls.places = [lp.Settlement(name, point, 3, 10) for name, point in at.items()]
         cls.places.append(lp.Settlement("DVINAJI", (x - 3000, y + 6500), 3, 10))        # two of a name in one commune
         homes, number = lp.Homes(lp.Atlas(cls.places, [])), {name: i for i, name in enumerate(at)}
         for name, street, point, numbers in (
-                ("JAUNAJI", "Neretas iela", at["JAUNAJI"], (5, 7)), ("SENAJI", "Neretas iela", (x + 90, y + 40), (991,)),
-                ("PIRMAJI", "Gara iela", (x, y + 4030), (1, 2, 3)), ("OTRAJI", "Gara iela", (x + 3000, y + 4030), (1, 2, 4)),
-                ("PIRMAJI", "Gara iela", (x + 30, y + 8000), (99,)), ("PIRMAJI", "Skersu iela", (x - 200, y + 3900), (10,)),
-                ("KATRAJI", "Miera iela", (u + 60, v + 30), (993,)), ("OTRAJI", "Tala iela", (x + 3000, y + 4500), (6, 8)),
-                ("SENAJI", "Divu iela", (x + 900, y - 900), (1,)), ("SENAJI", "Divu iela", (x + 900, y + 1500), (2,)),
-                ("ZVIRGZDI", cls.MILENBAHA, (m + 50, n + 50), (979,)), ("BLAKUSI", cls.theirs, (p + 50, q + 50), (977,)), ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)), ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,))):
+                ("JAUNAJI", "Neretas iela", at["JAUNAJI"], (5, 7)),
+                ("SENAJI", "Neretas iela", (x + 90, y + 40), (991,)),
+                ("PIRMAJI", "Gara iela", (x, y + 4030), (1, 2, 3)),
+                ("PIRMAJI", "Gara iela", (x + 30, y + 8000), (99,)),
+                ("OTRAJI", "Gara iela", (x + 3000, y + 4030), (1, 2, 4)),
+                ("PIRMAJI", "Skersu iela", (x - 200, y + 3900), (10,)),
+                ("OTRAJI", "Tala iela", (x + 3000, y + 4500), (6, 8)),
+                ("SENAJI", "Divu iela", (x + 900, y - 900), (1,)),
+                ("SENAJI", "Divu iela", (x + 900, y + 1500), (2,)),
+                ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)),
+                ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,)),
+                ("KATRAJI", "Miera iela", by("MIERA IELA", 60, 30), (993,)),
+                ("BLAKUSI", cls.theirs, by(cls.theirs, 50, 50), (977,)),
+                ("BLAKUSI", "Jauna iela", by(cls.theirs, 500, 550), (978,)),
+                ("ZVIRGZDI", cls.MILENBAHA, by(cls.MILENBAHA, 50, 50), (979,))):
             for n in numbers:
                 homes.points.add(point, street, len(homes.number))
                 homes.number.append(n)
                 homes.home.append(number[name])
-        roads = lu.Roads(
-            road("Neretas iela", (x - 200, y - 3500), (x + 200, y - 3500)) + road("Neretas iela", (x - 200, y), (x + 200, y))
+        across = lambda name, a, b, wide=200: road(name, (a - wide, b), (a + wide, b))
+        roads = sum((
+            across("Neretas iela", x, y - 3500), across("Neretas iela", x, y),
             # one street through both villages, and 4 km north from the first
-            + road("Gara iela", (x, y + 4000), (x + 1500, y + 4000), (x + 3000, y + 4000)) + road(
-                "Gara iela", (x, y + 4000), *[(x, y + k) for k in range(4250, 8001, 250)])
-            + road("Skersu iela", (x, y + 4000), (x - 400, y + 3800)) + road("Miera iela", (u - 200, v), (u + 200, v))
-            + road("Divu iela", (x + 800, y - 900), (x + 1000, y - 900)) + road("Divu iela", (x + 800, y + 1500), (x + 1000, y + 1500))
-            + road("Tuksa iela", (x + 1900, y + 5200), (x + 2100, y + 5200))            # nobody lives there
-            + road(cls.theirs, (p - 200, q), (p + 200, q)) + road(cls.MILENBAHA, (m - 200, n), (m + 200, n)))
-        ordinary = lu.Roads(road(None, (x - 4500, y + 200), (x - 3500, y + 200)))
-        blocks, (a, z), cls.stats = lp.enter(cls.lit, first, last, (lp.Atlas(cls.places, []), homes), incoming, (roads, ordinary))
+            road("Gara iela", (x, y + 4000), (x + 1500, y + 4000), (x + 3000, y + 4000)),
+            road("Gara iela", (x, y + 4000), *[(x, y + k) for k in range(4250, 8001, 250)]),
+            road("Skersu iela", (x, y + 4000), (x - 400, y + 3800)),
+            across("Divu iela", x + 900, y - 900, 100), across("Divu iela", x + 900, y + 1500, 100),
+            across("Tuksa iela", x + 2000, y + 5200, 100),                              # nobody lives there
+            across("Miera iela", *spot["MIERA IELA"]), across(cls.theirs, *spot[cls.theirs]),
+            across("Jauna iela", *by(cls.theirs, 500, 500)),
+            across(cls.MILENBAHA, *spot[cls.MILENBAHA])), [])
+        # as a build does it: the update first, which leaves the new streets and the numbers to ``enter``
+        report = {"a tile": {"roads": roads + road(None, (x - 4500, y + 200), (x - 3500, y + 200))}}
+        addresses = lu.Points((point, street, homes.number[k]) for point, street, k in homes.points)
+        blocks = lu.lit_for_tiles(cls.lit, "LV", report, None, incoming, points=(addresses, []),
+                                  settled=(lp.Atlas(cls.places, []), homes))
+        cls.stats, cls.update = report["entry"]["places"], report["entry"]
+        a, z = cls.stats["blocks"]
         cls.s = s = lu.Session(lu.Patched(cls.lit, blocks), a, z)
         cls.communes = {id(c.record): c for c in lu.communes(s)}
         lu.choose_collation(s, list(cls.communes.values()))
@@ -427,6 +449,12 @@ class StreetTests(unittest.TestCase):
         self.assertEqual({k: [id(r) for r in rs] for k, rs in self.under("BLAKUSI", self.theirs).items()},
                          {self.owner: [id(old[0])], "BLAKUSI": [id(new[0])]})
 
+    def test_a_new_street_is_found_under_the_old_name_of_the_place_too(self):
+        """The locality is no settlement here, and the houses at its street say BLAKUSI."""
+        old, new = self.streets(self.owner)["JAUNA IELA"], self.streets("BLAKUSI")["JAUNA IELA"]
+        self.assertEqual((self.numbers(old), self.numbers(new)), ([{978}], [{978}]))
+        self.assertIsNot(old[0], new[0])
+
     def test_the_set_of_a_name_has_the_village_in_place_of_the_commune(self):
         """MIERA IELA stood there under AKNISTE, and another record of it under a postcode;
         both are in the new village, and the postcode stays."""
@@ -452,7 +480,8 @@ class StreetTests(unittest.TestCase):
         group = self.under("LAIDZE", self.MILENBAHA)
         self.assertEqual((group.type, group.get(69), group.items), (lu.GROUP, 2, []))
         c, records = self.commune("LAIDZE"), self.s.following(group, 2)
-        self.assertEqual({self.was[self.MILENBAHA][1] <= lu._numbers(r) and 979 in lu._numbers(r) for r in records}, {True, False})
+        self.assertEqual([979 in lu._numbers(r) for r in records].count(True), 1)
+        self.assertIn(self.was[self.MILENBAHA][1] | {979}, self.numbers(records))
         self.assertEqual(len({k for r in records for k in c.sets_of[id(r)]}), 1)        # both are in the village's set
 
     def test_streets_that_cross(self):
@@ -463,10 +492,16 @@ class StreetTests(unittest.TestCase):
         self.assertEqual([name(it) for it in skersu.items], ["GARA IELA"])
 
     def test_houses_without_a_road_of_their_street(self):
+        """The street is on the road nearest to them, here GARA IELA."""
         records = self.streets("OTRAJI")["TALA IELA"]
         self.assertEqual(self.numbers(records), [{6, 8}])
-        x, y = self.at["OTRAJI"]
-        self.assertLess(lp.distance_m(self.place(records[0]), (x, y + 500)), 5)
+        self.assertLess(lp.distance_m(self.place(records[0]), self.at["OTRAJI"]), 5)
+
+    def test_the_update_leaves_the_streets_to_the_settlements(self):
+        """Alone it would put GARA IELA into the commune of the nearest record as well."""
+        self.assertEqual([self.update.get(k, 0) for k in ("added", "numbers_added", "place_numbers_added")], [0, 0, 0])
+        self.assertGreater(self.update["new_left_to_the_settlements"], 3)
+        self.assertEqual(len(type(self).lists(self.communes.values())), self.had + 1)
 
     def test_a_street_without_houses(self):
         """It is the village's whose houses stand beside it, two to one, though the other's

@@ -698,6 +698,10 @@ communes' lists, once in the neighbour's.)
   Vilnius and Kaunas have all but 62 of the cities' 9,000 street records)
   keep their streets, and a new street of the city goes to the part of the
   street record nearest to it.
+- **A locality that only the disc names**, and no city (24: BENDORAI, whose
+  houses say Bendoriai, NIDA, a part of Neringa), has the new streets beside
+  it as well, by records of its own, if they are of the settlement whose
+  houses stand at its old ones (265 of them).
 - **A street without houses** belongs to the settlement with the most houses
   within 150 m, then 500 m, else to the nearest one in the same area. So do
   the records of the disc that no street of OpenStreetMap stands for (2,375:
@@ -740,9 +744,9 @@ Lithuania (the extract of December 2026, all 1,084,650 addresses looked up):
 | Names of the town list | 1,682 | 15,376, 2,838 of them of several places (28 at most) |
 | Localities in a commune, at most | 21 | 148 |
 | Street sets | 1,235 | 18,081; 2,435 localities without streets |
-| Street names in the communes' lists | 17,137 | 62,124 |
-| Street records | 26,240 | 82,129 |
-| Blocks | 52, 1.19 MB | 111, the largest 44,942 bytes; 4.44 MB |
+| Street names in the communes' lists | 17,137 | 62,133 |
+| Street records | 26,240 | 82,394 |
+| Blocks | 52, 1.19 MB | 111, the largest 44,945 bytes; 4.45 MB |
 | Addresses found by place, street and number: towns | 47.6% | 100% |
 | villages with street names | 7.7% | 99.97% |
 | villages without | 0% | 99.98% |
@@ -750,7 +754,7 @@ Lithuania (the extract of December 2026, all 1,084,650 addresses looked up):
 | villages with street names | 2.7% | 0.07% |
 
 The addresses not found are those of namesakes that the count does not tell
-apart. The same street stands in two communes' lists within 400 m 887 times
+apart. The same street stands in two communes' lists within 400 m 899 times
 (V19: 486): it runs along their border and has houses in both. Ireland has
 43,675 places, 39,947 names in its list and up to 1,339 localities in a
 commune, so none of these sizes is new. With Latvia and Estonia rebuilt too,
