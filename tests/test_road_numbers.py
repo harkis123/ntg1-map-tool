@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 
 from ntg1 import gdb_country as gc
-from ntg1.gdb import FORM_POLYLINE, TILE_STRING_BASE, Element, TileEntry
+from ntg1.gdb import FORM_POLYLINE, TILE_STRING_BASE, Element, TileEntry, parse_tile_strings
 from ntg1.gdb_writer import encode_tile
 
 ROAD, RAIL = 0x400002, 0x0C
@@ -56,7 +56,7 @@ class ShieldTests(unittest.TestCase):
         shields = learnt([[roads("º§141", "LAISVES GATVE~º§141", "¸§E85", "SODU GATVE"), roads("¹§A14", "º§102~º§103")]])
         self.assertEqual(shields, {"###": "º", "E": "¸", "A": "¹"})
         self.assertEqual(gc.road_numbers({"ref": "141"}, shields), [("º", "141")])
-        self.assertEqual(gc.road_numbers({"ref": "A5;130"}, shields), [("¹", "A5"), ("º", "130")])
+        self.assertEqual(gc.road_numbers({"ref": "A5"}, shields), [("¹", "A5")])
         self.assertEqual(gc.road_numbers({"ref": "E 85"}, shields), [("¸", "E85")])
         self.assertEqual(gc.road_numbers({"ref": "2001"}, shields), [])            # a kind the map does not show
         self.assertEqual(gc.road_numbers({"ref": "141;141"}, shields), [("º", "141")])
@@ -110,13 +110,57 @@ class LabelTests(unittest.TestCase):
         tagged = [({"highway": "primary", "ref": "141", "name": "Laisvės gatvė"}, (2, 2)),
                   ({"highway": "secondary", "ref": "2001", "name": "Sodų gatvė"}, (2, 2)),
                   ({"highway": "trunk", "ref": "A5;130"}, (1, 1))]
-        self.assertEqual([l[0] for l in self.lines(tagged, 0)], ["LAISVES GATVE~º§141", "SODU GATVE", "¹§A5~º§130"])
-        self.assertEqual([l[0] for l in self.lines(tagged, 2)], ["", "¹§A5~º§130", "º§141"])
+        self.assertEqual([l[0] for l in self.lines(tagged, 0)], ["LAISVES GATVE~º§141", "SODU GATVE", "¹§A5"])
+        self.assertEqual([l[0] for l in self.lines(tagged, 2)], ["", "¹§A5", "º§141"])
 
     def test_and_its_road_is_drawn_in_one_category(self):
         # a rebuilt piece of another class would be a gap on layer 2, which shows categories 0 to 2
         self.assertEqual(self.lines([({"highway": "primary", "ref": "141"}, (3, 2))], 2), [("º§141", 2, 2)])
         self.assertEqual(self.lines([({"highway": "secondary", "ref": "2001"}, (3, 2))], 2), [("", 2, 2)])
+
+    def test_a_label_has_at_most_two_numbers_and_one_shield_letter(self):
+        label = lambda name, ref: gc.label_text(name, gc.road_numbers({"ref": ref}, self.SHIELDS))
+        self.assertEqual(label(None, "102;103;104"), "º§102~º§103")
+        self.assertEqual(label("KAUNO GATVE", "A5;130;A16;A7"), "KAUNO GATVE~¹§A5~¹§A16")
+        self.assertEqual(label("KAUNO GATVE", "2001"), "KAUNO GATVE")
+        self.assertIsNone(label(None, "2001"))
+
+
+class ClusterTests(unittest.TestCase):
+    """A cluster whose token dictionary has taken a byte the new labels need."""
+
+    def test_a_label_as_the_cluster_can_hold_it(self):
+        taken = lambda letters: {ord(c): b"GATVE" for c in letters}
+        for letters, text, held in (
+                ("", "KAUNO GATVE~¹§A1", "KAUNO GATVE~¹§A1"),
+                ("¹", "KAUNO GATVE~¹§A1", "KAUNO GATVE~ §A1"),             # not "1§A1": another country's shield
+                ("º", "¹§A1", "¹§A1"),
+                ("º", "º§102~º§103", " §102~ §103"),
+                ("~", "º§102~º§103", "º§102"),                              # one part needs no "~"
+                ("~", "KAUNO GATVE~º§102", "KAUNO GATVE"),
+                ("~", "º§102", "º§102"),
+                ("§", "KAUNO GATVE~º§102", "KAUNO GATVE"),
+                ("§", "º§102", None),
+                ("º ", "º§102", None),
+                ("5", "e§E45", None),                                       # not "E4", another road
+                ("5", "GATVE~e§E45~e§E4", "GATVE~e§E4"),
+                ("º~", "º§102~º§103", " §102")):
+            self.assertEqual(gc.writable_label(text, taken(letters)), held, (letters, text))
+
+    def test_the_tile_holds_no_shield_that_nobody_asked_for(self):
+        labels = ["KAUNO GATVE~¹§A1", "¹§A1", "º§141", "º§102~º§103", "LAISVES GATVE~º§141", "SODU GATVE", None]
+        new = [(gc.base_attribute(2, False, False), t, [(0, i, 0), (50, i, 0)], False, 50.0) for i, t in enumerate(labels)]
+        # tokens on the bytes the original's labels of this cluster did without
+        for bytes_taken in ("", "¹", "º", "¹º", "o¹º", "§", "~", "~º"):
+            dictionary = {ord(c): t for c, t in zip(bytes_taken, (b"GATVE", b"KAUNO ", b"IS"))}
+            data, count = gc._assemble(gc._Content(new=new), [], dictionary, 12)
+            self.assertEqual(count, len(labels))
+            texts = parse_tile_strings(data, dictionary)
+            self.assertIn("SODU GATVE", texts)
+            numbers = [p for t in texts for p in t.split("~") if "§" in p]
+            self.assertEqual({p[0] for p in numbers} - {" "}, set() if "§" in bytes_taken else {"¹", "º"} - set(bytes_taken))
+            self.assertEqual(" " in {p[0] for p in numbers}, bool({"¹", "º"} & set(bytes_taken)))
+            self.assertLessEqual({p[1:] for p in numbers}, {"§A1", "§141", "§102", "§103"})
 
 
 if __name__ == "__main__":

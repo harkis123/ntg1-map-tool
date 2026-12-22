@@ -627,6 +627,24 @@ road).
   Lithuanian ones on 11,900 km of roads, and Czechia's roads of the third
   class. A kind the original never writes in the area is left out, as
   Luxembourg's `CR` numbers are.
+- **A label has at most two numbers, both with one shield letter** (280 lines
+  in Portugal have two letters). `road_numbers` keeps to that: OSM's `ref`
+  can list five roads.
+- **A cluster's dictionary can have taken a byte that only the new labels
+  need**: a shield letter, a digit, `§` or `~`, where the original's labels
+  did without. Over Lithuania `¹` is a token in 9 of the 24 clusters of
+  layer 0, because the A roads there are written as E roads; in 12 clusters
+  of layer 0 with few labels (the north of Sweden and Finland, Albania) a
+  digit is. In none of the 7,255 dictionaries is such a character part of a
+  token's text, so a label cannot have it at all. `encode_label` wrote the
+  letter without its accent, `¹§A1` as `1§A1`, a shield code no label of the
+  original has, and left the digit out, `E45` as `E4`. `writable_label`
+  gives such a number the plain shield, a space, which 65 % of all numbers
+  on layer 1 have (France's D roads, Poland's national roads), and leaves it
+  out if a digit is missing. In the head unit's own switch from the
+  letter to the sign type (HU 21.090, file offset `58A5C0`, read from the
+  file, not seen on a unit) `¸`, `¹`, `º` and the space have one type, 0;
+  `1` has type 66, a plate of another shape.
 
 | Country | Shield letters on V19 |
 |---|---|

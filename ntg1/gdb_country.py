@@ -52,6 +52,7 @@ TILE_BYTES, TILE_ELEMENTS = 32000, 1400                 # the original's largest
 SPECK = 300.0                                           # shortest line that touches no other, from layer 1 up (units)
 MOTORWAY = ("motorway", "motorway_link")
 KEPT_ACCENTS = "ÄÖÜ"
+PLAIN_SHIELD = " "                                      # as France's D and Poland's national roads have it
 
 
 def is_road(e: Element) -> bool:
@@ -99,19 +100,38 @@ def number_kind(number: str) -> str:
 
 
 def road_numbers(tags: Optional[dict], shields: dict) -> list:
-    """The road numbers of a way that the area's maps show: [(shield letter, number)]."""
+    """The road numbers of a way that its label shows: [(shield letter, number)]. The
+    original writes two at most, with one shield letter (all of V19's 1.9 million labels
+    with a number, but for 280 in Portugal); here the first number's."""
     out = []
     for part in ((tags or {}).get("ref") or "").split(";"):
         number = part.replace(" ", "").upper()
         letter = shields.get(number) or shields.get(number_kind(number))
         if letter and (letter, number) not in out:
             out.append((letter, number))
-    return out
+    return [n for n in out if n[0] == out[0][0]][:2]
 
 
 def label_text(name: Optional[str], numbers: list) -> Optional[str]:
     parts = ([name] if name else []) + ["%s§%s" % n for n in numbers]
     return "~".join(parts) if parts else None
+
+
+def writable_label(text: str, dictionary: dict) -> Optional[str]:
+    """The label as a cluster with this token dictionary can hold it. A token's code is a
+    byte that no label of the cluster had, so it can be "~", "§", a digit or a shield
+    letter that only the new roads bring. ``encode_label`` leaves such a character out or
+    writes it without its accent: another road's number ("e§E45" as "e§E4") or another
+    country's shield ("¹§A1" as "1§A1"). Here the number gets the plain shield, or is left
+    out where that does not help; without "~" the label's first part stays alone."""
+    fits = lambda part: not any(ord(c) in dictionary for c in part)
+    parts = []
+    for part in text.split("~"):
+        if part[1:2] == "§":
+            part = next((p for p in (part, PLAIN_SHIELD + part[1:]) if fits(p)), None)
+        if part:
+            parts.append(part)
+    return "~".join(parts if fits("~") else parts[:1]) or None
 
 
 def _cluster_jobs(L, clusters: list, tiles_a_job: int) -> tuple:
@@ -959,7 +979,6 @@ def _assemble(c: _Content, raw: list, dictionary: dict, bits: int) -> tuple:
     strings of the original tile, which the old elements' names point into."""
     strings: list = []
     string_at: dict = {}
-    numbers_fit = 0xA7 not in dictionary and ord("~") not in dictionary
 
     def ref(raw_text) -> int:
         if raw_text is None:
@@ -989,8 +1008,8 @@ def _assemble(c: _Content, raw: list, dictionary: dict, bits: int) -> tuple:
                                e.side_record if whole else b"", e.point_flags if whole else False,
                                e.stream_mode if whole else -1))
         else:
-            if text and "§" in text and not numbers_fit:
-                text = "~".join(p for p in text.split("~") if "§" not in p) or None
+            if text and "§" in text:
+                text = writable_label(text, dictionary)
             r = ref(encode_label(text, dictionary) if text else b"")
             out.append(Element(len(out), FORM_POLYLINE, 0xFFFF, 0, r, attribute, pts, 0))
     for e, pts, _ in c.points:
