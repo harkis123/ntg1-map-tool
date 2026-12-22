@@ -305,9 +305,12 @@ def road(name: str, *points) -> list:
 
 
 class StreetTests(unittest.TestCase):
-    """Made-up villages with streets and houses around two streets of the disc in Latvia:
-    NERETAS IELA, that no locality has, and MIERA IELA, which the set of its name has under
-    its commune, AKNISTE."""
+    """Made-up villages with streets and houses around some streets of the disc in Latvia:
+    NERETAS IELA, that no locality has; MIERA IELA, which the set of its name has under its
+    commune, AKNISTE; the two that ``MILENBAHA`` names, in LAIDZE and in its village
+    ZVIRGZDI; and one of a locality (``theirs``)."""
+
+    MILENBAHA = "KARLA MILENBAHA IELA"
 
     @classmethod
     def setUpClass(cls):
@@ -315,16 +318,24 @@ class StreetTests(unittest.TestCase):
         first, last = lu.country_blocks(cls.lit, "LV")
         stage = lp.Stage(cls.lit, first, last, lp.Atlas([], []), None, Counter())
         cls.was = {}                            # street -> (position, numbers) on the disc
-        for commune, street in (("ABELI", "NERETAS IELA"), ("AKNISTE", "MIERA IELA")):
+        for commune, street in (("ABELI", "NERETAS IELA"), ("AKNISTE", "MIERA IELA"), ("LAIDZE", cls.MILENBAHA)):
             c = next(t for t in stage.communes if t.name == commune)
             item, records = next((n[2], n[3]) for n in c.streets.names if n[0] == street)
             lst = stage._set_at(item[-1].value)
             if lst is not None:
                 records = next(c.streets._records(it[-1].value) for name, it, _ in stage._entries(lst) if name == commune)
             cls.was[street] = (stage.book.native(records[0], records[0].get(34)), lu._numbers(records[0]))
-        (x, y), (u, v) = cls.was["NERETAS IELA"][0], cls.was["MIERA IELA"][0]
+        c, cls.theirs, record = next(
+            (c, text, r) for c in stage.communes if c.streets is not None and c.streets.usable and c.node is None
+            for text, _, _, records in c.streets.names if text.endswith(" IELA") and len(records) == 1
+            for r in records if c.streets.sets_of.get(id(r)))
+        cls.owner = stage.towns[id(c.streets.localities[c.streets.sets_of[id(record)][0]][0])].name
+        cls.was[cls.theirs] = (stage.book.native(record, record.get(34)), lu._numbers(record))
+        (x, y), (u, v), (p, q), (m, n) = (cls.was[k][0] for k in ("NERETAS IELA", "MIERA IELA", cls.theirs, cls.MILENBAHA))
+        village = next(t for t, _, _ in stage.names["ZVIRGZDI"].places if t.commune.name == "LAIDZE")
         cls.at = at = {"SENAJI": (x + 300, y), "JAUNAJI": (x, y - 3500), "PIRMAJI": (x, y + 4000), "OTRAJI": (x + 3000, y + 4000),
-                       "MALAJI": (x - 4000, y), "KATRAJI": (u, v + 100), "DVINAJI": (x - 3000, y + 3500)}
+                       "MALAJI": (x - 4000, y), "KATRAJI": (u, v + 100), "DVINAJI": (x - 3000, y + 3500), "BLAKUSI": (p, q + 200),
+                       "ZVIRGZDI": village.spot or stage._middle(village)}
         cls.places = [lp.Settlement(name, point, 3, 10) for name, point in at.items()]
         cls.places.append(lp.Settlement("DVINAJI", (x - 3000, y + 6500), 3, 10))        # two of a name in one commune
         homes, number = lp.Homes(lp.Atlas(cls.places, [])), {name: i for i, name in enumerate(at)}
@@ -334,7 +345,7 @@ class StreetTests(unittest.TestCase):
                 ("PIRMAJI", "Gara iela", (x + 30, y + 8000), (99,)), ("PIRMAJI", "Skersu iela", (x - 200, y + 3900), (10,)),
                 ("KATRAJI", "Miera iela", (u + 60, v + 30), (993,)), ("OTRAJI", "Tala iela", (x + 3000, y + 4500), (6, 8)),
                 ("SENAJI", "Divu iela", (x + 900, y - 900), (1,)), ("SENAJI", "Divu iela", (x + 900, y + 1500), (2,)),
-                ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)), ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,))):
+                ("ZVIRGZDI", cls.MILENBAHA, (m + 50, n + 50), (979,)), ("BLAKUSI", cls.theirs, (p + 50, q + 50), (977,)), ("PIRMAJI", "Cita iela", (x + 2000, y + 5250), (21, 22)), ("OTRAJI", "Cita iela", (x + 2050, y + 5150), (23,))):
             for n in numbers:
                 homes.points.add(point, street, len(homes.number))
                 homes.number.append(n)
@@ -346,7 +357,8 @@ class StreetTests(unittest.TestCase):
                 "Gara iela", (x, y + 4000), *[(x, y + k) for k in range(4250, 8001, 250)])
             + road("Skersu iela", (x, y + 4000), (x - 400, y + 3800)) + road("Miera iela", (u - 200, v), (u + 200, v))
             + road("Divu iela", (x + 800, y - 900), (x + 1000, y - 900)) + road("Divu iela", (x + 800, y + 1500), (x + 1000, y + 1500))
-            + road("Tuksa iela", (x + 1900, y + 5200), (x + 2100, y + 5200)))           # nobody lives there
+            + road("Tuksa iela", (x + 1900, y + 5200), (x + 2100, y + 5200))            # nobody lives there
+            + road(cls.theirs, (p - 200, q), (p + 200, q)) + road(cls.MILENBAHA, (m - 200, n), (m + 200, n)))
         ordinary = lu.Roads(road(None, (x - 4500, y + 200), (x - 3500, y + 200)))
         blocks, (a, z), cls.stats = lp.enter(cls.lit, first, last, (lp.Atlas(cls.places, []), homes), incoming, (roads, ordinary))
         cls.s = s = lu.Session(lu.Patched(cls.lit, blocks), a, z)
@@ -407,6 +419,14 @@ class StreetTests(unittest.TestCase):
         self.assertEqual({k: [id(r) for r in rs] for k, rs in self.under("SENAJI", "NERETAS IELA").items()},
                          {"SENAJI": [id(old[0])], "JAUNAJI": [id(new[0])]})
 
+    def test_a_record_of_another_locality_stays_its_own(self):
+        """The new village on its street gets a record of its own, and the old one the number too."""
+        old, new = self.streets(self.owner)[self.theirs], self.streets("BLAKUSI")[self.theirs]
+        self.assertEqual((self.numbers(old), self.numbers(new)), ([self.was[self.theirs][1] | {977}], [{977}]))
+        self.assertIsNot(old[0], new[0])
+        self.assertEqual({k: [id(r) for r in rs] for k, rs in self.under("BLAKUSI", self.theirs).items()},
+                         {self.owner: [id(old[0])], "BLAKUSI": [id(new[0])]})
+
     def test_the_set_of_a_name_has_the_village_in_place_of_the_commune(self):
         """MIERA IELA stood there under AKNISTE, and another record of it under a postcode;
         both are in the new village, and the postcode stays."""
@@ -425,6 +445,15 @@ class StreetTests(unittest.TestCase):
         self.assertIs(self.s.hit(group.get(87))[0], behind[0])
         lst = lu.PagedList(self.s, self.towns["SENAJI"][0].get(54, 7))
         self.assertIs(next(self.s.hit(it[-1].value)[0] for text, _, it in lst.entries() if text == "DIVU IELA"), group)
+
+    def test_a_name_whose_set_has_one_place_left(self):
+        """The commune's record is the village's now, by the house that names the village; no
+        name of the original leads to a set of one place (0 of 1,051), so a group it is."""
+        group = self.under("LAIDZE", self.MILENBAHA)
+        self.assertEqual((group.type, group.get(69), group.items), (lu.GROUP, 2, []))
+        c, records = self.commune("LAIDZE"), self.s.following(group, 2)
+        self.assertEqual({self.was[self.MILENBAHA][1] <= lu._numbers(r) and 979 in lu._numbers(r) for r in records}, {True, False})
+        self.assertEqual(len({k for r in records for k in c.sets_of[id(r)]}), 1)        # both are in the village's set
 
     def test_streets_that_cross(self):
         name = lambda it: self.s.name_text(*self.s.hit(it[0].value))

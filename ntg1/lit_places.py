@@ -1441,6 +1441,7 @@ class Stage:
         self.front, self.behind = {}, defaultdict(list)     # id(old record) -> a new group in front of it, new records behind
         self.longer = {}                        # id(group of the disc) -> (it, new records behind its own)
         self.runs = {}                          # ids of the records of a name's group -> the group
+        idle = []                               # the records of sets that no name leads to any more
         for text in dict.fromkeys(list(new) + [x for x in old if any(id(r) in given for r in old[x])]):
             of, added = defaultdict(list), new.get(text, [])        # name of a place -> its records
             for r in old.get(text, []) + added:
@@ -1459,11 +1460,12 @@ class Stage:
                 lst = self._set_at(item[-1].value)
                 told = [name for name, _, _ in self._entries(lst)]
                 if len(of) == 1 and all(name in c.texts or name in of for name in told):
-                    lead = self._in_a_row(None, old[text], added)       # the old set stays, and nothing leads to it
+                    lead = self._in_a_row(None, old[text], added)
             elif len(of) == 1:
                 lead = self._in_a_row(leads.get(text), old[text], added)
             if lead is not None:
                 item[-1].value = _To(lead)
+                idle += sets.pop(text, [])
                 continue
             entries = self._set_entries(c, lst, of, groups)
             if entries is not None:
@@ -1476,6 +1478,7 @@ class Stage:
         records = b.relist(PAGE, _To(c.record), entries, com.streets)
         for text, _, _ in entries:
             records += sets.get(text, [])
+        groups = idle + groups                  # behind the last set, which field 42.7 names
         self._written(c, records, groups, entries[-1][1])
         b.replace(b.run[lo:hi], records + groups)
         # the new street records: each in front of the records of the next name
@@ -1896,6 +1899,12 @@ def check_places(lit, first: int, last: int, atlas: Atlas, faults: int = 0) -> d
         if r.get(34) is not None:
             x, y = b.native(r, r.get(34))
             need(x0 <= x <= x1 and y0 <= y <= y1, "a place outside its box", r)
+        if r.get(54, 7):                        # (so for all places of five countries of V19)
+            ends = PagedList(s, r.get(54, 7)).pages
+            ends = ends[-1:] + [PagedList(s, it[-1].value).pages[-1] for p in ends for it in p.items
+                                if s.inside(it[-1].value) and s.hit(it[-1].value)[0].type in (SET, INDEX)]
+            end = max(ends, key=lambda p: b.at[id(p)])
+            need(s.hit(r.get(42, 7)) == (end, end.items[-1]), "field 42.7 is not the end of a place's last set", r)
         if r.get(57) != 1:
             continue
         # the commune's localities, its centres, its last entry
