@@ -52,7 +52,7 @@ from typing import Callable, Iterator, Optional
 from . import osm_pbf
 from .osm_pbf import OsmData, _blob_data, _blobs, _delta_zz, _fields, _packed, _zz
 
-VERSION = 1
+VERSION = 2                     # what a part holds: 2: the car ferries as well
 CELL = 0.25                     # degrees, the grid the boxes are filed under (as ``osm_pbf.split``)
 UNIT = 100                      # nanodegrees a stored coordinate counts
 _BITS = (1, 2, 4, 8, 16, 32, 64, 128)

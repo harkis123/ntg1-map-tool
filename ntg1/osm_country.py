@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .core import InvalidError
+from .ferries import car_ferry
 from .xac_tile import MAX_TILE_BLOCKS
 
 EXTRACT_DIR = "~/.cache/ntg1/osm"
@@ -217,10 +218,10 @@ def region_codes(disc, regions, table=None) -> list:
 
 # -- the extracts ------------------------------------------------------------------------------
 
-# what a build reads of an extract: the ways with a ``highway`` tag or a house number, the
-# nodes with a house number, the turn restrictions
+# what a build reads of an extract: the ways with a ``highway`` tag or a house number and the
+# car ferries (``ferries.lines``), the nodes with a house number, the turn restrictions
 def _road_or_address(tags: dict) -> bool:
-    return "highway" in tags or "addr:housenumber" in tags
+    return "highway" in tags or "addr:housenumber" in tags or "route" in tags and car_ferry(tags)
 
 
 def _restriction(tags: dict) -> bool:
@@ -233,7 +234,7 @@ def _address(tags: dict) -> bool:
 
 def _address_only(tags: dict) -> bool:
     """A way taken for its house number alone (a building): its part is one point."""
-    return "highway" not in tags
+    return "highway" not in tags and not ("route" in tags and car_ferry(tags))
 
 
 def _map_only(tags: dict) -> bool:
@@ -382,6 +383,18 @@ def _land_use(path: str, workers: Optional[int] = None) -> list:
     return gdb_areas.land_use(osm)
 
 
+def _old_cut(where: str) -> bool:
+    """Whether the parts in ``where`` were cut before a part held what it does now
+    (``osm_cut.VERSION``). Parts without a record of their cut count as they are."""
+    import json
+    from .osm_cut import VERSION
+    try:
+        with open(os.path.join(where, CUT_FILE)) as f:
+            return json.load(f).get("version") != VERSION
+    except (OSError, ValueError):
+        return False
+
+
 def _cut(source: str, boxes: dict, where: str, share=None) -> None:
     """``clips``' child where nothing is inherited (Windows): the extract ``source`` cut
     into the parts of the tiles' ``boxes`` in ``where`` (``cut_extract``, in this one
@@ -421,7 +434,7 @@ def clips(disc, codes, directory: str, extracts: str = EXTRACT_DIR, progress=Non
         source = extract_file(path, extracts)
         where = os.path.join(directory, path.rsplit("/", 1)[-1])
         files = {t: os.path.join(where, "%s.osm.pkl" % t) for t in ts}
-        if not all(os.path.exists(f) and os.path.getmtime(f) > os.path.getmtime(source) for f in files.values()):
+        if not all(os.path.exists(f) and os.path.getmtime(f) > os.path.getmtime(source) for f in files.values()) or _old_cut(where):
             todo[path] = os.path.getsize(source)
     whole, at = sum(todo.values()), 0
     P.plan(progress, "cut", whole / 1e6)

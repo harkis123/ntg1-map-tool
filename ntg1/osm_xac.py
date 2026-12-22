@@ -30,7 +30,9 @@ from .core import InvalidError, demand
 from .osm_tile import BORDER_SNAP_M as BORDER_SNAP
 from . import attribute_encode as ae
 from . import progress as P
+from .ferries import OLD_FERRY
 from .local_records import PAIR_FERRY
+from .model import distance_m
 from . import xac_tile, xac_vector as xv
 
 
@@ -139,7 +141,8 @@ def new_tile_input(disc, member_name: str, osm, sides, templates: Optional[ae.Te
     if graph is None:
         graph = osm_tile.tile_graph_from_osm(osm, sides, old_border, inward=inward, **options)
     templates = templates or learn_templates(disc, member_name, osm)
-    segs = [(lid, graph.nodes[a], graph.nodes[b]) for lid, a, b, tags, wid in graph.links if wid is not None]
+    segs = [(lid, graph.nodes[a], graph.nodes[b]) for lid, a, b, tags, wid in graph.links
+            if wid is not None and tags["highway"] != OLD_FERRY]
     matched = ae.match_segments(segs, old)
     # a piece of a new roundabout on a plain old road (or the reverse) is not that road
     tags_of = {lid: tags for lid, a, b, tags, wid in graph.links}
@@ -162,6 +165,13 @@ def new_tile_input(disc, member_name: str, osm, sides, templates: Optional[ae.Te
             links[lid] = xac_tile.TileLink(lid, a, b, word, tuple(ad["pairWords"] or ()),
                                            tuple(ad["listWords"] or ()))
             info[lid] = dict(tags=None, old=(e.recordOffset, end == 0), names=list(e.nameIDs))
+            continue
+        if tags["highway"] == OLD_FERRY:            # a ferry line kept from the disc, as its link there
+            e = old_edges[tags["old"]]
+            ad = e.attributeDecoding
+            links[lid] = xac_tile.TileLink(lid, a, b, ad["expandedDictionaryWord"], tuple(ad["pairWords"] or ()),
+                                           tuple(ad["listWords"] or ()))
+            info[lid] = dict(tags=tags, old=(e.recordOffset, True), names=list(e.nameIDs))
             continue
         link = link_from_tags(lid, a, b, [], tags, wid)
         if lid in matched:
@@ -214,8 +224,7 @@ def new_tile_input(disc, member_name: str, osm, sides, templates: Optional[ae.Te
                                      if lid not in shut}).items():
         with_class(lid, cls, "ramp")
     # ... and the network of every class in one piece, as on the disc (attribute_encode.connect_classes)
-    length = lambda l: math.hypot(graph.nodes[l.a][0] - graph.nodes[l.b][0], graph.nodes[l.a][1] - graph.nodes[l.b][1])
-    joined = ae.connect_classes({lid: (l.a, l.b, length(l), l.word & 7, bool(info[lid]["old"]) or info[lid]["tags"] is None,
+    joined = ae.connect_classes({lid: (l.a, l.b, _road_length(l, graph.nodes), l.word & 7, bool(info[lid]["old"]) or info[lid]["tags"] is None,
                                        ae.main_road_class(info[lid]["tags"]))
                                  for lid, l in links.items() if lid not in shut},
                                 set(graph.border) | set(graph.free_cuts))
@@ -243,6 +252,20 @@ def new_tile_input(disc, member_name: str, osm, sides, templates: Optional[ae.Te
                    templates=templates)
 
 
+SHIP_M = 2000.0             # a ferry's link counts as this much road at most
+QUAY_M = 1500.0             # the harbour's roads: this near to where a ferry lands
+
+
+def _road_length(l, nodes: dict) -> float:
+    """The length of a link (native units, about metres) for the rules that make a class
+    network one piece. They take the longest piece for the network, and a ship's 200 km
+    are not the roads of a tile (Klaipeda's tile alone has 95 km of class 0); up to
+    ``SHIP_M`` a link they still let a line raise the road to its harbour."""
+    (ax, ay), (bx, by) = nodes[l.a], nodes[l.b]
+    length = math.hypot(bx - ax, by - ay)
+    return min(length, SHIP_M) if len(l.pair) > 1 and l.pair[1] & PAIR_FERRY else length
+
+
 def _with_class(links: dict, info: dict, templates, lid, cls: int, why: str) -> None:
     """Link ``lid`` with routing class ``cls``; ``info[lid][why]`` notes it."""
     from .model_osm import link_from_tags
@@ -264,15 +287,21 @@ OUTSIDE_M = 300.0           # border nodes that lead outside this near each othe
 def class_view(nt: NewTile) -> tuple:
     """What ``group_classes`` needs of a tile: ({link: (node a, node b, length, class,
     travel, the class of OSM's road type)} for its main roads (by OSM's type or a class
-    <= 3; a road OSM restricts only by its class), {old border node: place})."""
+    <= 3; a road OSM restricts only by its class) and for all roads of a harbour, which on
+    the disc have the class of the ferry they lead to and in OSM are service roads, {old
+    border node: place})."""
     tile, pieces = nt.tile, {}
+    ships, ashore = set(), set()
+    for l in tile.links.values():
+        (ships if len(l.pair) > 1 and l.pair[1] & PAIR_FERRY else ashore).update((l.a, l.b))
+    quays = [tile.nodes[n] for n in ships & ashore]
     for lid, l in tile.links.items():
         tags = nt.link_info[lid]["tags"]
         main = None if ae.restricted(tags) else ae.main_road_class(tags)
-        if main is None and l.word & 7 > ae.LEVELS[-1]:
+        if main is None and l.word & 7 > ae.LEVELS[-1] and (ae.restricted(tags) or not any(
+                distance_m(tile.nodes[l.a], q) <= QUAY_M for q in quays)):
             continue
-        (ax, ay), (bx, by) = tile.nodes[l.a], tile.nodes[l.b]
-        pieces[lid] = (l.a, l.b, math.hypot(bx - ax, by - ay), l.word & 7, TRAVEL[l.word & 0x18], main)
+        pieces[lid] = (l.a, l.b, _road_length(l, tile.nodes), l.word & 7, TRAVEL[l.word & 0x18], main)
     return pieces, {n: tile.nodes[n] for n in nt.old_of_border}
 
 
@@ -1078,8 +1107,12 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
     report["border_joined"] = nt.border_joined
     # the roads as built, for the map and the destination entry of the same area
     # (``gdb_country``, ``lit_country``): ends, attribute word, pair words, OSM tags
+    lines = {lid for lid, i in nt.link_info.items() if (i["tags"] or {}).get("highway") == OLD_FERRY}
     report["roads"] = [(nt.tile.nodes[l.a], nt.tile.nodes[l.b], l.word, tuple(l.pair), nt.link_info[lid]["tags"])
-                       for lid, l in nt.tile.links.items()]
+                       for lid, l in nt.tile.links.items() if lid not in lines]
+    # ... and the ferry lines kept from the disc, for the map alone
+    report["ferries"] = [(nt.tile.nodes[l.a], nt.tile.nodes[l.b], l.word, tuple(l.pair), {
+        "highway": OLD_FERRY, "name": nt.link_info[lid]["tags"]["line"]}) for lid, l in nt.tile.links.items() if lid in lines]
 
     old_secs = disc.inspect(m1).sections
     old_vo = [s.offset for s in old_secs if s.name == "VEKTORBLOCK"]
@@ -1099,7 +1132,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         t = 0 if L == 0 else max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / L))
         return (ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2
 
-    link_grid = _LinkGrid(nt.tile.links, pts)
+    link_grid = _LinkGrid({lid: l for lid, l in nt.tile.links.items() if lid not in lines} or nt.tile.links, pts)
 
     def nearest_link(x, y, candidates=None):
         if not candidates:
@@ -1148,7 +1181,7 @@ def build(disc, tile: str, osm, sides, include=None, report: Optional[dict] = No
         exact, called = current_style() in EXACT, {lid: (i["tags"] or {}).get("name") for lid, i in nt.link_info.items()}
         if exact:                       # a village without street names: its roads have its name
             minor = {lid: r for lid, r in roads.items() if not str((nt.link_info[lid]["tags"] or {}).get("highway")).startswith(
-                ("motorway", "trunk"))}
+                ("motorway", "trunk", OLD_FERRY))}
             village = street_records.village_roads(ohn.place_points(osm), minor, {lid for lid, name in called.items() if name})
             called.update(village)
             report["village_roads"] = len(village)
@@ -2173,7 +2206,9 @@ def _tile_stamp(t) -> str:
     with open(clips[t], "rb") as f:
         part = hashlib.sha1(f.read()).hexdigest()
     sides = h and (h["parent"],) + h["sides"].stamp()
-    return _stamp(CACHE_VERSION, t, old, part, _JOB["include_key"], _JOB["simplify_m"], sides, sorted(_JOB["shared"][t]))
+    lines = _JOB["ferries"].get(t)
+    return _stamp(CACHE_VERSION, t, old, part, _JOB["include_key"], _JOB["simplify_m"], sides, sorted(_JOB["shared"][t]),
+                  *([sorted(lines.ways.items()), sorted(lines.nodes.items())] if lines else []))
 
 
 class TileTooLarge(InvalidError):
@@ -2198,8 +2233,7 @@ class _Cuts:
         self.counts = (len(graph.nodes), len(graph.links))
         # the old border nodes, for ``_agree``: where each is, the road it lies on, the
         # roads it could lie on
-        self.places = {key: graph.nodes[n] for n, key in graph.border.items()}
-        self.placed = graph.border_on
+        self.places, self.placed, _ = _border_view(graph)
         self.roads = graph.border_roads
 
 
@@ -2210,10 +2244,13 @@ NO_ROAD = (None, 0, 0.0, None, None)     # agreed for a border node: it stays of
 
 def _border_view(graph) -> tuple:
     """({old border key: place}, the road of those on one, the roads each could lie on:
-    ``OsmTileGraph.border_on`` and ``border_roads``) of a tile's graph or its ``_Cuts``."""
+    ``OsmTileGraph.border_on`` and ``border_roads``) of a tile's graph or its ``_Cuts``. A
+    node that a ferry line of the disc crosses at is not among them: it is on the line,
+    whatever road the other tile has there."""
     if isinstance(graph, _Cuts):
         return graph.places, graph.placed, graph.roads
-    return {key: graph.nodes[n] for n, key in graph.border.items()}, graph.border_on, graph.border_roads
+    ships = getattr(graph, "by_ship", ())           # (not in the graphs of an earlier build's cache)
+    return {key: graph.nodes[n] for n, key in graph.border.items() if key not in ships}, graph.border_on, graph.border_roads
 
 
 def _one_crossing(a: tuple, b: tuple) -> bool:
@@ -2511,6 +2548,21 @@ def _places_job(t):
     return {key: xy for key, xy in border.items() if h["sides"].half(xy)} if h else border
 
 
+def _ferry_job(t):
+    """The ferry lines the tile keeps from the disc, and what became of each
+    (``ferries.lines``; the halves of a split tile both have the whole tile's)."""
+    from . import ferries, osm_tile
+    disc, h, whole = _JOB["disc"], _JOB["halves"].get(t), []
+
+    def inside(p) -> bool:
+        if not whole:
+            whole.append(h["sides"] if h else tile_sides(disc, t, kept=None if _JOB["cache"] is None else _cached))
+            while hasattr(whole[0], "base"):
+                whole[0] = whole[0].base
+        return whole[0].inside(p)
+    return ferries.lines(disc, t, lambda: _osm_of(t), osm_tile.wanted(_JOB["include"] or osm_tile.VEHICLE), inside)
+
+
 def _graph_job(t):
     """Phase 1 of build_group for one tile: its sides and its graph from OSM (with a
     cache: None and the graph's ``_Cuts``, the rest stays in the cache). With roads
@@ -2531,7 +2583,7 @@ def _graph_job(t):
         if h:
             border = {key: xy for key, xy in border.items() if h["sides"].half(xy)}
         return sides, osm_tile.tile_graph_from_osm(_osm_of(t), sides, border, inward=inward, agreed=agreed,
-                                                   shared=_JOB["shared"][t], **_JOB["options"])
+                                                   shared=_JOB["shared"][t], ferries=_JOB["ferries"].get(t), **_JOB["options"])
     if _JOB["cache"] is None:
         return make()
     return None, _Cuts(_cached(_graph_name(t), make)[1])
@@ -2779,6 +2831,14 @@ def build_group(disc, tiles: list, osm, include=None, simplify_m: Optional[float
                 at[xy].add(t)
         _JOB["shared"] = {t: {key for key, xy in places[t].items() if len(at[xy]) > 1} for t in tiles}
         del at, places
+        # the ferries that leave over the sea, from the disc: OSM's are no roads
+        found = dict(zip(tiles, _run(_ferry_job, tiles, workers, weight, size=size, report=progress)))
+        _JOB["ferries"] = {t: kept for t, (kept, _) in found.items() if kept}
+        report["ferry_lines"] = {halves[t]["parent"] if t in halves else t[6:]: dict(told) for t, (_, told) in found.items() if told}
+        if progress and report["ferry_lines"]:
+            progress("ferry lines of the disc: %s" % "; ".join("%s: %s" % (t, ", ".join(
+                "%s %s" % (name, "kept" if stays else "left out (not in OSM)") for name, stays in told.items()))
+                for t, told in report["ferry_lines"].items()))
         if cache is not None:
             _JOB["stamps"] = dict(zip(tiles, _run(_tile_stamp, tiles, workers)))
         # the old tile boundaries, before anything is rebuilt, and the roads from OSM
@@ -2846,7 +2906,7 @@ def build_group(disc, tiles: list, osm, include=None, simplify_m: Optional[float
         # ``group_classes`` is given): building Germany again from its cache read 443 inputs
         # for their views and searched 17 minutes at 7.6 GB, in each round of splits.
         bases = {t: _base_name(t, graphs[t].new_border, getattr(graphs[t], "moved", None)) for t in tiles} if cache is not None else {}
-        kept = cache and os.path.join(cache, "classes-%s.pkl" % _stamp(CACHE_VERSION, sorted(bases.items()), pairs))
+        kept = cache and os.path.join(cache, "classes-%s.pkl" % _stamp(CACHE_VERSION, sorted(bases.items()), pairs, "harbours"))
         if kept and os.path.exists(kept) and all(os.path.exists(os.path.join(cache, name + ".pkl")) for name in bases.values()):
             classes, report["classes_driven"] = _load(os.path.basename(kept)[:-4], cache)
             _JOB["classes"] = classes

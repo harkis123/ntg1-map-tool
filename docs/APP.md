@@ -839,9 +839,10 @@ category list is gone.
   the unit's own setting works. An Advanced import switch "ferry routes" is
   cheap there and gets the island warning. Ferry terminals as POIs
   (category 17) and ferry lines on the map follow their own options above.
-  Note for whoever touches this: ATTRIBUTES.md lists pair word 0 bit 10 as
-  "bridge (weaker)" from OSM matching; the firmware reads the same bit as
-  *Ferry*. Settle that before writing ferry links.
+  (The firmware's bits 10 and 9 are those of the *second* pair word; bit 10
+  of the first is the bridge: ATTRIBUTES.md.) So far only the lines that
+  leave a rebuilt tile towards the rest of the disc are there, kept from it
+  ([COUNTRIES.md](COUNTRIES.md), "Ferries").
 - **Local streets on the map display** (490 MB, the largest single item).
   Guidance in a town would run over an empty map. Not offered.
 - **Street search trees** (`ZE-NAMEN-MMI`, 119 MB), **street names**, **the

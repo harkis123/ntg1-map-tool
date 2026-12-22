@@ -1544,7 +1544,7 @@ def gdb_for_tiles(gdb, report: dict, osm=None, progress=None, include=None, left
         own = area if len(roads) == 1 else Area([sides[t] for t in tiles])
         shields = stats["shields"][c] = shield_letters(gdb, area_box(own), own, workers=workers)
         # in arrays, a tile's roads after another: a country's segments are never a list
-        packed_segments((r for t in tiles for r in report[t]["roads"]), shields, segs)
+        packed_segments((r for t in tiles for key in ("roads", "ferries") for r in report[t].get(key, ())), shields, segs)
     if osm is not None:
         from .osm_tile import wanted
         segs.extend(left_out_segments(osm, area, wanted(include) if include is not None else None))

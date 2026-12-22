@@ -117,6 +117,47 @@ disc, and the final renumbering empties the slot, as on a subset of the
 original data. A road at such a crossing ends there; nothing is beyond it
 on the disc.
 
+## Ferries (Dec 22)
+
+OSM's ferries (`route=ferry`) are no roads, and the step has no roads from
+them. A tile on the coast lost every line that leaves it over the sea, while
+the tiles on the other side, built or not, kept their half: Lithuania's
+`LT0J` has 618 km of ferries on the disc, and without them the unit finds no
+way from Klaipeda to Karlshamn or Kiel but over Latvia's ferries (level 4:
+1,040 and 956 km instead of 418 and 794).
+
+`ntg1/ferries.py` keeps such a line from the disc, for every country:
+
+- **Which.** From each old border node that a ferry leaves by, along the old
+  links to its harbour. The line stays if OSM has a car ferry between the
+  same two harbours; the one abroad is found by following the line through
+  the tiles behind the border node (Klaipeda's three end at Karlshamn, Kiel
+  and Sassnitz). A harbour may have moved by 10 km, or by 0.3 of the way on a
+  strait. An extract can hold only the near part of a line (Estonia's of
+  Tallinn – Mariehamn): it counts if its loose end lies on the straight way.
+  Klaipeda – Sassnitz, Tallinn – Rostock and Paldiski – Hanko are left out so.
+  A line that only passes a tile stays.
+- **Its harbour.** The line ends at the first node of the road network on the
+  way from where OSM's ferry lands, over the harbour's own roads (Klaipeda's
+  terminal has moved 3 km since). The roads up to there rise to the class of
+  the ferry (`group_classes`), as on the disc.
+- **How.** Each old link is a way of its own (`OLD_FERRY`) with the old
+  attributes: the Ferry flag (pair word 1, bit 10), its class, its name in
+  the road-number list. The rest is as for a road: cut and paired at a split
+  line, levels 2–4 (one link with the flag, never one with a road), the map
+  (`0x2000`, with the name).
+- **The extract's parts** hold the car ferries for this (`osm_cut.VERSION` 2;
+  older parts are cut again).
+
+A ferry between two roads of the same country is still no road of the build,
+unless whoever prepares the extract makes it one. Such a line is left out
+here, so that it is not there twice.
+
+`LT0J` alone, built with and without (Dec 22): 24 links more, 408 km; 22
+links at the terminal (0.8 km) in class 0 instead of 2, 4 and 6; the other
+68,626 links are the same. Klaipeda – Karlshamn is 412 km (disc: 422),
+– Malmö 556 (566), – Kiel 788 (798).
+
 ## Results (Dec 6)
 
 - **Luxembourg through the general step** with the splits of the

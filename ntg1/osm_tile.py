@@ -94,6 +94,7 @@ class OsmTileGraph:
     # (osm_xac._agree).
     border_roads: dict = field(default_factory=dict)
     border_on: dict = field(default_factory=dict)
+    by_ship: set = field(default_factory=set)       # the old border nodes on a ferry line kept from the disc
     on_road: int = 0                    # old border nodes found on a road and cut there
     ways_added: int = 0                 # left-out ways taken in for the border nodes
     added: set = field(default_factory=set)
@@ -761,7 +762,7 @@ def tile_graph_from_osm(osm, sides: Sides, *args, **kwargs) -> OsmTileGraph:
 
 def _tile_graph_from_osm(osm, sides: Sides, old_border: dict,
                         include=VEHICLE, simplify_m: float = SIMPLIFY_M, inward: Optional[dict] = None,
-                        agreed: Optional[dict] = None, shared: Optional[set] = None) -> OsmTileGraph:
+                        agreed: Optional[dict] = None, shared: Optional[set] = None, ferries=None) -> OsmTileGraph:
     """``sides`` says which points belong to the tile; ``old_border``: key -> (x, y) native
     of the old tile's border nodes; ``inward``: key -> a point of the old road inside the
     tile, some way from the border node (which way the road runs into the tile).
@@ -775,15 +776,21 @@ def _tile_graph_from_osm(osm, sides: Sides, old_border: dict,
     that the tiles built together have agreed on (``_border_splits``); a left-out way
     among them is taken in like one a border node lies on, with the ways that join it to
     the roads. ``shared``: the keys of the border nodes whose partner is in a tile that
-    is built together with this one (``_border_splits``)."""
-    extra, estimate = set(), {}
+    is built together with this one (``_border_splits``). ``ferries``: the ferry lines the
+    tile keeps from the disc (``ferries.lines``), taken in whatever ``include`` says."""
+    lines = set()
+    if ferries is not None:
+        from .ferries import added
+        osm, lines = added(osm, ferries), set(ferries.ways)
+    extra, estimate = set(lines), {}
     for _ in range(4):
         g = _graph_once(osm, sides, old_border, include, simplify_m, inward, extra, estimate, agreed, shared)
         more = (g.added | _ways_to_main_part(osm, g, include, extra | g.added)) - extra
         if not more:
             break
         extra |= more
-    g.ways_added = len(extra)
+    g.ways_added = len(extra) - len(lines)
+    g.by_ship = {key for key, on in g.border_on.items() if on[0] in lines}
     return g
 
 
