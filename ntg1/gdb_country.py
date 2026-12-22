@@ -1228,6 +1228,16 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
     origin = gdb.tile_origin(L, entry)
     box = gdb.tile_bounds(L, entry)
     limit = (1 << entry.bits) - 1
+    # the names of this tile: new ones, on the grid point below and to the left as the
+    # original's are, and those that a settlement of the original gets in place of its own
+    fresh = [(name, code, ((x - origin[0]) >> L.shift, (y - origin[1]) >> L.shift)) for name, code, (x, y) in names
+             if box[0] <= x < box[2] and box[1] <= y < box[3]]
+    respelled = {at: name for name, code, at in fresh if code is None}
+    for e in elements if respelled else ():
+        if e.form == FORM_POINT and is_settlement(e.attribute) and e.points[0][:2] in respelled:
+            e.name_ref = TILE_STRING_BASE + len(raw)
+            raw.append(encode_label(respelled[e.points[0][:2]], dictionary))
+            stats["names_respelled"] += 1
 
     kept = []                               # (attribute, element, points, whole)
     for e in elements:
@@ -1272,9 +1282,7 @@ def rebuild_tile(gdb, layer: int, entry, dictionary: dict, index: _Index, area: 
                        [(e, e.points, True) for e in others if e.form == FORM_POLYLINE],
                        kept, new,
                        [(e, e.points, True) for e in others if e.form == FORM_POINT],
-                       # on the grid point below and to the left, as the original's
-                       [(name, code, [((x - origin[0]) >> L.shift, (y - origin[1]) >> L.shift, 0)])
-                        for name, code, (x, y) in names if box[0] <= x < box[2] and box[1] <= y < box[3]])
+                       [(name, code, [at + (0,)]) for name, code, at in fresh if code is not None])
 
     def over(data, count: int) -> bool:
         return len(data) > TILE_BYTES or count > TILE_ELEMENTS

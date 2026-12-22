@@ -824,21 +824,30 @@ anything else. A name with a letter whose byte is a token of the cluster's
 dictionary cannot be written there and is left out (an F or an H on layer 2, where
 no name of the original has one).
 
+**Names spelled otherwise.** 97 of the original's names in Lithuania are no
+settlement's: quarters of Vilnius and Kaunas, villages that are gone, and 32 that
+are another spelling of a settlement nearby (`STUMBRIAI` on Stubriai, `DIDEIJI
+IBENAI`, `BUDA III K.`, `KAZLU RUDOS SAVIVALDYBE` on the town of Kazlu Ruda).
+These 32 points get the settlement's name on every layer they are on
+(`gdb_places.respelled`: within 700 m, a letter in five different at most, neither
+of the two names anywhere near otherwise); they keep their code, place and order.
+Without it the town would have both names on layer 0 and the wrong one above.
+
 Lithuania with its roads from OSM (read back from the map file with another reader
-than the compiler's): every point of the original is still there, each new name
-is in one tile of its layer and among the settlements, everything else is as
-without the names (in the 27 tiles they divide otherwise, the length of every
-road by its class and label), and no tile changes that did not change before.
-Every settlement has its name on layer 0.
+than the compiler's): every point of the original is still there (32 with another
+name), each new name is in one tile of its layer and among the settlements,
+everything else is as without the names (in the 27 tiles they divide otherwise,
+the length of every road by its class and label), and no tile changes that did
+not change before. Every settlement has its name on layer 0.
 
 | Layer | Settlements before | after | in 1,000 km² | Bytes | Fullest tile |
 |---|---:|---:|---:|---:|---:|
-| 0 | 2,533 | 20,677 | 317 | +300,000 | 1,398 elements |
-| 1 | 2,507 | 18,527 | 284 | +245,000 | 1,378 |
-| 2 | 1,676 | 2,755 | 42 | +15,000 | 1,076 |
+| 0 | 2,533 | 20,645 | 316 | +299,701 | 1,397 elements |
+| 1 | 2,507 | 18,525 | 284 | +245,242 | 1,378 |
+| 2 | 1,676 | 2,755 | 42 | +15,499 | 1,076 |
 | 3 and 4 | 450, 141 | the same | 7, 2 | 0 | 1,197 |
 
-No name had to give way. 2,568 of the 20,925 settlements had theirs, 213 lie
+No name had to give way. 2,602 of the 20,925 settlements had theirs, 211 lie
 within 2.5 km of a larger place of the same name (V19 itself has only 371 pairs of
 one name within 3 km in all of Europe). A tile has 114, 292 and 551 settlements at
 most, a window of 14 by 8 km on layer 1 has 82. Not checked: anything on a unit,

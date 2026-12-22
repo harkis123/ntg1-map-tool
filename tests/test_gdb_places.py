@@ -91,6 +91,23 @@ class RuleTests(unittest.TestCase):
         # D is 2.5 km from C, and E is 2.5 km from D: not there, though D is not either
         self.assertEqual(got[2], ["C", "F"])
 
+    def test_another_spelling_of_a_name(self):
+        for a, b in (("STUMBRIAI", "STUBRIAI"), ("DIDEIJI IBENAI", "DIDIEJI IBENAI"), ("KANIUKAI", "KANIUKAI I"),
+                     ("BUDA III K.", "BUDA III"), ("KARKISKIAI", "KARKISKES"), ("KAZLU RUDOS SAVIVALDYBE", "KAZLU RUDA")):
+            self.assertTrue(gp.alike(a, b) and gp.alike(b, a), (a, b))
+        for a, b in (("RAMANAVA", "RAMONAI"), ("RASOS", "RASAI"), ("JAKENAI", "ZILINAI"), ("DIDIEJI IBENAI", "MAZIEJI IBENAI")):
+            self.assertFalse(gp.alike(a, b) or gp.alike(b, a), (a, b))
+
+    def test_a_name_that_no_settlement_has_is_the_nearest_ones_that_is_spelled_alike(self):
+        at = lambda km: native(24.0 + km / 63.85, 55.0)
+        old = [("STUMBRIAI", at(0)), ("SODAI", at(10)), ("KENAI", at(20)), ("PIRMA", at(30)), ("PIRMA", at(30.5)), ("RASOS", at(40))]
+        places = [("STUBRIAI", at(0.6), 3, 90), ("STUBRIAI", at(-0.5), 3, 10),      # the nearer of two
+                  ("SODAI", at(9), 3, 90), ("SODAI II", at(10.1), 2, 5),            # SODAI is there, 1 km away
+                  ("KENAS", at(20.8), 3, 90),                                       # too far
+                  ("PIRMA I", at(30.1), 3, 50),                                     # one settlement, one of the two names
+                  ("UZUPIS", at(40), 3, 50)]                                        # another name
+        self.assertEqual(gp.respelled(places, old), [("PIRMA", at(30), "PIRMA I"), ("STUMBRIAI", at(0), "STUBRIAI")])
+
     def test_the_order_of_the_settlements_does_not_matter(self):
         rng = random.Random(8)
         places = [("N%d" % rng.randrange(200), native(24 + rng.random(), 55 + rng.random()), rng.randrange(2, 5), rng.randrange(900))
@@ -136,6 +153,17 @@ class TileTests(unittest.TestCase):
         self.assertNotIn("names_left_out", report[0])
         # and without names nothing changes
         self.assertEqual(self.rebuild(gdb, []), {})
+
+    def test_a_settlement_gets_its_own_name(self):
+        gdb = gdb_of([tile_of(self.OLD, 3), tile_of(self.OLD)] + [tile_of([])] * 2)
+        report = {}
+        tiles = self.rebuild(gdb, [("LENTVARIO KAIMAS", None, (20, 300)), ("KENA", 0x49, (2, 2))], report)
+        self.assertEqual(list(tiles), [(0, 0, 0)])
+        out = open_file(b"".join(build_gdb(gdb, tiles)))
+        self.assertEqual([(c, n, p) for c, n, p in points_of(out, 0)],      # its code, place and turn stay
+                         [(0x444, "VILNIUS", (100, 100)), (0x47, "LENTVARIO KAIMAS", (20, 300)), (0x49, "GALINE", (200, 310)),
+                          (0x49, "KENA", (2, 2)), (0x2C, "FUEL\n2MAIN ST", (101, 100)), (0x19, "DOCTOR", (5, 5))])
+        self.assertEqual((report[0]["names"], report[0]["names_respelled"]), (1, 1))
 
     def test_a_point_is_cut_down_to_the_layers_grid(self):
         gdb = gdb_of([tile_of([])] * 4)
@@ -189,13 +217,16 @@ class NewNameTests(unittest.TestCase):
         gdb = gdb_of([tile_of(TileTests.OLD, 3)] + [tile_of([])] * 3)
         box = (0, 0, 1200, 630)                             # touches the two tiles in the south
         self.assertEqual(gp.names_of(gdb, 0, box), [("VILNIUS", (100, 100)), ("LENTVARIS", (20, 300)), ("GALINE", (200, 310))])
-        places = [("GALINE", (210, 300), 3, 5), ("FERMA", (700, 90), 2, 0), ("KENA", (1210, 639), 3, 9), ("ZUJUNAI", (1210, 640), 3, 9)]
+        places = [("GALINE", (210, 300), 3, 5), ("FERMA", (700, 90), 2, 0), ("KENA", (1210, 639), 3, 9), ("ZUJUNAI", (1210, 640), 3, 9),
+                  ("LENTVARYS", (30, 290), 4, 11000)]
         entries, _ = gdb.cluster(gdb.layer(0), 0)
         report = {}
-        with mock.patch.object(gp, "LAYERS", (0,)), mock.patch.object(gdb, "cluster", lambda L, ci: (entries, {ord("F"): b"GATVE"})):
+        with mock.patch.object(gp, "LAYERS", (0,)), mock.patch.object(gc, "LAYER_CATEGORIES", {0: 7}), \
+                mock.patch.object(gdb, "cluster", lambda L, ci: (entries, {ord("F"): b"GATVE"})):
             got = gp.new_names(gdb, places, box, report)
-        self.assertEqual(got, {0: {0: [("KENA", 0x49, (1210, 639))]}})
-        self.assertEqual(report, {"settlements": 4, "with_a_name": 1, "names_layer_0": 1, "not_writable_layer_0": 1, "outside_layer_0": 1})
+        self.assertEqual(got, {0: {0: [("LENTVARYS", None, (20, 300)), ("KENA", 0x49, (1210, 639))]}})
+        self.assertEqual(report, {"settlements": 5, "respelled": 1, "with_a_name": 2, "names_layer_0": 1,
+                                  "not_writable_layer_0": 1, "outside_layer_0": 1})
 
     def test_the_map_gets_the_places_of_a_build(self):
         seen = {}

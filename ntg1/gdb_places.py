@@ -19,6 +19,7 @@ Lithuania has 7 and 2 of them on layers 3 and 4, too, but only 43, 42 and 27 on 
 """
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from typing import Optional
 
@@ -29,6 +30,7 @@ SIZES = ((1_000_000, 0x43), (500_000, 0x44), (100_000, 0x45), (20_000, 0x46), (1
 LAYERS = (0, 1, 2)                  # the layers that get names; the original's are full from 3 up
 NEAREST = {1: 575.0, 2: 2800.0}     # metres: a name on the layer has no other nearer than this
 IN_A_TILE = {0: 158, 1: 298, 2: 696}        # the most settlements in a tile of the original; one with more is divided
+LIKE_M = 700.0                      # an old name this near a settlement without one may be its own, spelled otherwise
 
 
 def is_settlement(code: int) -> bool:
@@ -56,6 +58,43 @@ class _Near:
         cx, cy = p[0] // self.wide, p[1] // self.high
         return [what for x in (cx - 1, cx, cx + 1) for y in (cy - 1, cy, cy + 1)
                 for q, what in self.cells.get((x, y), ()) if distance_m(p, q) < self.metres]
+
+
+def alike(a: str, b: str) -> bool:
+    """Whether two names are one name spelled in two ways: a letter in five may differ
+    (STUMBRIAI, STUBRIAI), besides a number at the end (KANIUKAI I), an -iskiai for -iskes
+    and a municipality's title (KAZLU RUDOS SAVIVALDYBE is on the town of Kazlu Ruda)."""
+    a, b = (re.sub(r"( [IVX]+| K\.| SAVIVALDYBE)+$", "", name).replace("ISKIAI", "ISKES") for name in (a, b))
+    row = list(range(len(b) + 1))           # the letters to change, put in or leave out up to each of b's
+    for i, x in enumerate(a, 1):
+        before, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            before, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, before + (x != y))
+    return row[-1] <= max(len(a), len(b)) // 5
+
+
+def respelled(places: list, old: list) -> list:
+    """[(name, point, the settlement's name)]: the names ``old`` of layer 0 that no settlement
+    near has, but for one within ``LIKE_M`` that has no name there and is spelled almost the
+    same (``alike``), the nearest pairs first. ``places``, ``old``: as for ``choose``."""
+    from .lit_places import SAME_M
+    there, named = (defaultdict(lambda: _Near(SAME_M)) for _ in range(2))
+    for name, point, _, _ in places:
+        there[name].add(point)
+    for name, point in old:
+        named[name].add(point)
+    bare = _Near(LIKE_M)
+    for place in places:
+        if not named[place[0]].of(place[1]):
+            bare.add(place[1], place)
+    pairs = [(distance_m(point, p[1]), p[0], p[1], name, point) for name, point in old if not there[name].of(point)
+             for p in bare.of(point) if alike(name, p[0])]
+    out, used = [], set()
+    for _, new, place, name, point in sorted(pairs):
+        if not used & {(new, place), (name, point)}:
+            used |= {(new, place), (name, point)}
+            out.append((name, point, new))
+    return out
 
 
 def choose(places: list, old: dict, count: Optional[Counter] = None) -> dict:
@@ -130,14 +169,26 @@ def names_of(gdb, layer: int, box, workers: int = 1) -> list:
 def new_names(gdb, places: list, box, report: Optional[dict] = None, workers: int = 1) -> dict:
     """{layer: {cluster: [(name, code, native point)]}}: what the settlements ``places``
     (``choose``) that the original does not name get on the map, for
-    ``gdb_country.rebuild_area`` with the same ``box``. A name with a letter whose byte is a
-    token of the cluster's dictionary cannot be written there (an F on Lithuania's layer 2,
-    where no name of the original has one) and is left out, as is one in a tile that the
-    build does not touch. ``report`` gets the counts."""
-    count = Counter(settlements=len(places))
-    chosen = choose(places, {layer: names_of(gdb, layer, box, workers) for layer in LAYERS}, count)
+    ``gdb_country.rebuild_area`` with the same ``box``; without a code, the name that the
+    original's settlement at the point gets in place of its own (``respelled``). A name with
+    a letter whose byte is a token of the cluster's dictionary cannot be written there (an F
+    on Lithuania's layer 2, where no name of the original has one) and is left out, as is one
+    in a tile that the build does not touch. ``report`` gets the counts."""
+    from .gdb_country import LAYER_CATEGORIES
+    count, spelled = Counter(settlements=len(places)), defaultdict(list)
+    old = {layer: names_of(gdb, layer, box, workers) for layer in LAYER_CATEGORIES}
+    for name, point, new in respelled(places, old[0]):
+        count["respelled"] += 1
+        for layer, names in old.items():
+            step, corner = 1 << gdb.layer(layer).shift, (gdb.header.min_x, gdb.header.min_y)
+            at = tuple(v - (v - v0) % step for v, v0 in zip(point, corner))
+            if (name, at) in names:
+                names[names.index((name, at))] = (new, at)
+                spelled[layer].append((new, None, at))
+    chosen = choose(places, old, count)
     out = {}
-    for layer, items in chosen.items():
+    for layer in old:
+        items = spelled[layer] + chosen.get(layer, [])
         L, clusters, bounds = gdb.layer(layer), defaultdict(list), {}
         for item in items:
             name, _, (x, y) = item
@@ -150,7 +201,8 @@ def new_names(gdb, places: list, box, report: Optional[dict] = None, workers: in
                 count["not_writable_layer_%d" % layer] += 1
             else:
                 clusters[ci].append(item)
-                count["names_layer_%d" % layer] += 1
+                if item[1] is not None:
+                    count["names_layer_%d" % layer] += 1
         out[layer] = dict(clusters)
     if report is not None:
         report.update(count)
