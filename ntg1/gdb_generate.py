@@ -177,11 +177,17 @@ def encode_label(text: str, dictionary: dict, ascii_only: bool = False) -> bytes
         else:
             c = raw[i]
             if c in dictionary:                    # taken by a token: use the unaccented letter
-                plain = unicodedata.normalize("NFKD", chr(c)).encode("ascii", "ignore")
-                if not plain or plain[0] in dictionary:
-                    i += 1                          # nothing usable: leave the character out
-                    continue
-                c = plain[0]
+                # NFKD does not decompose Ø or Æ. Their existing Latin
+                # transliterations may span two bytes, neither a token.
+                plain = unicodedata.normalize("NFKD", chr(c)).encode("ascii", "ignore")[:1]
+                if not plain:
+                    plain = fold(chr(c)).encode("ascii")
+                    if any(b in dictionary for b in plain):
+                        plain = plain.upper()   # many dictionaries reserve lower-case bytes too
+                if all(b not in dictionary for b in plain):
+                    out.extend(plain)
+                i += 1
+                continue
             out.append(c)
             i += 1
     return bytes(out)

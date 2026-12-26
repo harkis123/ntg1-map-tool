@@ -34,6 +34,16 @@ class RuleTests(unittest.TestCase):
         pieces = clip_polyline([(10, 10), (10, 150), (20, 150), (20, 10)], box)
         self.assertEqual(pieces, [[(10, 10), (10, 100)], [(20, 100), (20, 10)]])
 
+    def test_nordic_letters_taken_by_dictionary_tokens(self):
+        tokens = {0xC6: b"EN", 0xD8: b"ER", 0xE6: b"VE", 0xF8: b"GA"}
+        label = "SØNDER ÆRØ øst æble"
+        self.assertEqual(G.expand_tokens(encode_label(label, tokens), tokens), b"SONDER AERO ost aeble")
+        self.assertEqual(encode_label(label, {}), label.encode("latin-1"))
+        lower = {**tokens, ord("a"): b"ZZ", ord("o"): b"XY"}
+        self.assertEqual(encode_label("æø", lower), b"AEO")
+        self.assertEqual(encode_label("Æ", {**tokens, ord("E"): b"ZZ"}), b"")
+        self.assertEqual(encode_label("SØ", {0xD8: b"ER", ord("O"): b"ZZ"}), b"S")
+
     def test_label_tokens(self):
         dictionary = {0xC9: b"XY"}                     # the byte of 'É' is a token here
         self.assertEqual(encode_label("ÉCOLE", dictionary), b"ECOLE")
