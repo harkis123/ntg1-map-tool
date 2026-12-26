@@ -568,6 +568,34 @@ class LuxembourgEntryTests(unittest.TestCase):
         self.assertEqual(check, lu.check_update_together(self.lit, first, last, blocks, remap))
 
 
+class BlockJobTests(unittest.TestCase):
+    def jobs(self, count, workers):
+        from unittest.mock import patch
+        blocks = list(range(2 * count, 0, -2))
+        weights = {b: b for b in blocks[1:]}
+        with patch.object(lu, "WORKERS", workers), patch("ntg1.memory.run_forked") as run:
+            lu._in_jobs(list, blocks, weight=weights)
+        _, spans, limit = run.call_args.args
+        self.assertEqual(limit, workers)
+        self.assertEqual([b for span in spans for b in span], blocks)
+        for span in spans:
+            self.assertTrue(span)
+            self.assertEqual(run.call_args.kwargs["size"](span), sum(weights.get(b, 0) for b in span))
+        return [len(span) for span in spans]
+
+    def test_short_runs_share_the_blocks_evenly(self):
+        for count, workers in ((16, 16), (16, 32), (17, 4), (52, 16), (115, 15)):
+            with self.subTest(count=count, workers=workers):
+                sizes = self.jobs(count, workers)
+                self.assertEqual(len(sizes), min(count, workers))
+                self.assertLessEqual(max(sizes) - min(sizes), 1)
+
+    def test_larger_runs_keep_the_fork_limit(self):
+        self.assertEqual(self.jobs(32, 4), [8] * 4)
+        self.assertEqual(self.jobs(33, 4), [8] * 4 + [1])
+        self.assertLessEqual(len(self.jobs(4000, 4)), 4 * lu.JOBS_A_WORKER)
+
+
 class BlocksInProcessesTests(unittest.TestCase):
     """A country's blocks decoded and encoded in worker processes (``lit_update.WORKERS``)."""
 
@@ -602,7 +630,8 @@ class BlocksInProcessesTests(unittest.TestCase):
         one = lu.Session(self.lit, first, last)
         forked = []
         real = lu._in_jobs
-        with mock.patch.object(lu, "WORKERS", 3), \
+        # Split Luxembourg's 24 blocks across five workers so the shares cannot all be equal.
+        with mock.patch.object(lu, "WORKERS", 5), \
                 mock.patch.object(lu, "_in_jobs", lambda *a, **k: forked.append(len(a[1])) or real(*a, **k)):
             many = lu.Session(self.lit, first, last)
             self.assertEqual(list(many.blocks), list(one.blocks))

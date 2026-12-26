@@ -228,8 +228,8 @@ class _Entries:
 
 # A country's blocks are decoded and encoded one by one, each by itself: with ``WORKERS``
 # > 1 in that many forked processes (``memory.run_forked``) where there are
-# ``PARALLEL_FROM`` blocks or more, ``BLOCKS_A_JOB`` or more together (a job is a fork of
-# a process that holds a country: no more than ``JOBS_A_WORKER`` for each worker).
+# ``PARALLEL_FROM`` blocks or more. A job forks a process that holds a country, so keep
+# to ``JOBS_A_WORKER`` jobs per worker at most.
 # Germany's 4,000 blocks took 17 minutes each time they were decoded and as long to
 # encode (Dec 17). Decoded blocks come back in plain form (``lit_records.plain``), encoded
 # ones as their bytes. The build sets ``WORKERS`` in the process that works on a country
@@ -254,8 +254,14 @@ def _in_jobs(fn, blocks: list, done=None, weight=None) -> list:
     """[``fn(some of blocks)``] in forked processes, the blocks in their order
     (``memory.run_forked``); ``weight``: {block: what its job's memory grows with}."""
     from .memory import run_forked
-    per = max(BLOCKS_A_JOB, -(-len(blocks) // (WORKERS * JOBS_A_WORKER)))
-    spans = [blocks[k:k + per] for k in range(0, len(blocks), per)]
+    n = len(blocks)
+    if n < WORKERS * BLOCKS_A_JOB:
+        # With eight blocks per job, only two workers could help with 16 blocks.
+        jobs = min(n, WORKERS)
+        spans = [blocks[i * n // jobs:(i + 1) * n // jobs] for i in range(jobs)]
+    else:
+        per = max(BLOCKS_A_JOB, -(-n // (WORKERS * JOBS_A_WORKER)))
+        spans = [blocks[k:k + per] for k in range(0, n, per)]
     return run_forked(fn, spans, WORKERS, done=done,
                       size=(lambda span: sum(weight.get(i, 0) for i in span)) if weight else None)
 
