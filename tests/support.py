@@ -8,6 +8,7 @@ Without an ISO those tests are skipped.
 """
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import os
@@ -34,6 +35,7 @@ def disc():
     require_iso()
     from ntg1.core import Disc
     d = Disc(str(ISO), require_full_integrity=False)
+    atexit.register(d.close)
     d.verifiedMD5Count = len(d.expectedMD5)  # treat as verified for decoders; see test_iso for the real check
     return d
 

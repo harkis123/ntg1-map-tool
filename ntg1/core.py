@@ -129,6 +129,25 @@ class StringHit:
 UNLISTED_KINDS = ("md5", "txt")
 
 
+_disc_reopen_lock = threading.Lock()
+
+
+def _reset_disc_reopen_lock():
+    global _disc_reopen_lock
+    _disc_reopen_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_disc_reopen_lock)
+
+
+def _close_inherited(reader):
+    # A thread absent after fork may have held the buffered reader's lock.
+    # Only close the child's copy of the underlying read-only descriptor.
+    if reader is not None:
+        getattr(reader, "raw", reader).close()
+
+
 class Disc:
     def __init__(self, path: str, map_path: Optional[str] = None, require_full_integrity: bool = True):
         self.path = os.path.realpath(path)
@@ -165,14 +184,22 @@ class Disc:
         return self.verifiedMD5Count > 0
 
     def close(self):
-        self.file.close()
+        if getattr(self, "pid", None) == os.getpid():
+            self.file.close()
+        else:  # an inherited view can still hold the original reader
+            _close_inherited(getattr(self, "file", None))
 
     def read(self, start: int, count: int) -> bytes:
         demand(start >= 0 and count >= 0 and start <= self.size and count <= self.size - start,
                "Read outside ISO bounds")
-        if getattr(self, "pid", None) != os.getpid():
-            # a forked worker process: its own file, whose position the parent does not move
-            self.file, self.lock, self.pid = open(self.path, "rb"), threading.Lock(), os.getpid()
+        pid = os.getpid()
+        if getattr(self, "pid", None) != pid:
+            # Child threads may race on first use. Neither inherited lock is safe here.
+            with _disc_reopen_lock:
+                if getattr(self, "pid", None) != pid:
+                    inherited = getattr(self, "file", None)
+                    self.file, self.lock, self.pid = open(self.path, "rb"), threading.Lock(), pid
+                    _close_inherited(inherited)
         with self.lock:
             self.file.seek(start)
             data = self.file.read(count)
