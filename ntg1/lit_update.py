@@ -1358,6 +1358,28 @@ def _nearest(points: list, p) -> tuple:
     return distance_m(best, p), best
 
 
+_METRES_Y = 111320 * 0.000009
+
+
+def _road_radius(p, metres):
+    """Metres per x unit and the search radius in native units, at p's latitude."""
+    mx = abs(_scale(p[1])) * _METRES_Y
+    return mx, metres / min(mx, _METRES_Y)
+
+
+def _near_road(segments, p, metres, mx) -> bool:
+    """Test each link in metres. The nearest in native units can be a different one."""
+    x, y = p
+    for (ax, ay), (bx, by) in segments:
+        dx, dy = (bx - ax) * mx, (by - ay) * _METRES_Y
+        px, py = (x - ax) * mx, (y - ay) * _METRES_Y
+        size = dx * dx + dy * dy
+        t = 0.0 if size == 0 else max(0.0, min(1.0, (px * dx + py * dy) / size))
+        if math.hypot(px - t * dx, py - t * dy) <= metres:
+            return True
+    return False
+
+
 class _Roads:
     """Is there a road near a point?"""
 
@@ -1370,11 +1392,14 @@ class _Roads:
                     self.grid[(gx, gy)].append((a, b))
 
     def near(self, p, metres: float) -> bool:
-        reach = int(metres // self.cell) + 1
+        mx, radius = _road_radius(p, metres)
+        reach = int(radius // self.cell) + 1
+        if reach > 1 and (2 * reach + 1) ** 2 > len(self.grid):
+            return _near_road((sg for cell in self.grid.values() for sg in cell), p, metres, mx)
         cx, cy = p[0] // self.cell, p[1] // self.cell
-        segments = [sg for gx in range(cx - reach, cx + reach + 1) for gy in range(cy - reach, cy + reach + 1)
-                    for sg in self.grid.get((gx, gy), ())]
-        return bool(segments) and _nearest_on(segments, p)[0] <= metres
+        segments = (sg for gx in range(cx - reach, cx + reach + 1) for gy in range(cy - reach, cy + reach + 1)
+                    for sg in self.grid.get((gx, gy), ()))
+        return _near_road(segments, p, metres, mx)
 
 
 def _nearest_on(segments: list, p) -> tuple:
@@ -1723,8 +1748,11 @@ class _RoadGrid:
         self.cells, self.which = _in_order(cells, which, 32)
 
     def near(self, p, metres: float) -> bool:
-        segments = self.around(p, metres)
-        return bool(segments) and _nearest_on(segments, p)[0] <= metres
+        mx, radius = _road_radius(p, metres)
+        r = self.roads
+        if radius > self.cell * max(1, len(r)):
+            return _near_road(zip(zip(r.ax, r.ay), zip(r.bx, r.by)), p, metres, mx)
+        return _near_road(self.around(p, radius), p, metres, mx)
 
     def around(self, p, metres: float) -> list:
         """The roads in the cells within ``metres`` of ``p``."""
